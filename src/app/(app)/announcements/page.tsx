@@ -4,9 +4,8 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/supabase/server";
 import { getHouseholdContext, getProfileName } from "@/lib/household";
 import { listAnnouncements } from "@/lib/announcements";
-import { EmptyState } from "@/components/states";
+import { EmptyState, NoHouseholdEmptyState } from "@/components/states";
 import PageHeader from "@/components/ui/PageHeader";
-import LinkButton from "@/components/ui/LinkButton";
 import AnnouncementForm from "@/components/AnnouncementForm";
 import DeleteButton from "@/components/DeleteButton";
 
@@ -26,14 +25,10 @@ export default async function AnnouncementsPage() {
   const ctx = await getHouseholdContext(user.id);
   if (!ctx) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-12">
-        <EmptyState
-          title="No household yet"
-          description="Create or join a household to use the message board."
-          icon="📣"
-          action={<LinkButton href="/household">Go to household</LinkButton>}
-        />
-      </main>
+      <NoHouseholdEmptyState
+        description="Create or join a household to use the message board."
+        icon="📣"
+      />
     );
   }
 

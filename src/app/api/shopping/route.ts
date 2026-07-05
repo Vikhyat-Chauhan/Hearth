@@ -1,6 +1,6 @@
 // POST /api/shopping — add an item to the household shopping list.
 // Any member may add.
-import { db, shoppingItems } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { shoppingItemCreateSchema, parseBody } from "@/lib/validation";
 import { isMember } from "@/lib/household";
@@ -18,10 +18,11 @@ export const POST = withErrorHandling(async (req: Request) => {
     return forbidden("Only household members can add items");
   }
 
-  const [created] = await db
-    .insert(shoppingItems)
-    .values({ householdId, name, addedBy: user.id })
-    .returning();
+  const [created] = await sql`
+    insert into shopping_items (household_id, name, added_by)
+    values (${householdId}, ${name}, ${user.id})
+    returning *
+  `;
 
   return ok(created, 201);
 });

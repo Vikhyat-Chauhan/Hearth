@@ -15,36 +15,36 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("my chores + mark done", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("lists assigned chores, marks done idempotently, and reflects done state", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } = await import("@/db");
-    const { and, eq } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getMyChores, isAssignee } = await import("@/lib/chores");
     const { generateInviteCode } = await import("@/lib/household");
 
     const userId = randomUUID();
     const stranger = randomUUID();
     profileIds.push(userId);
-    await db.insert(profiles).values({ id: userId, email: `u-${userId}@test.dev`, name: "User" });
+    await sql`insert into profiles (id, email, name) values (${userId}, ${`u-${userId}@test.dev`}, ${"User"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Logs House", adminUserId: userId, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Logs House"}, ${userId}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${userId}, ${"admin"})`;
 
     // Daily chore so "today" is always an occurrence.
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Dishes", rrule: "FREQ=DAILY", createdBy: userId })
-      .returning();
-    await db.insert(choreAssignments).values({ choreId: chore.id, userId });
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Dishes"}, ${"FREQ=DAILY"}, ${userId})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${userId})`;
 
     expect(await isAssignee(userId, chore.id)).toBe(true);
     expect(await isAssignee(stranger, chore.id)).toBe(false);
@@ -57,12 +57,13 @@ describe.skipIf(!hasDb)("my chores + mark done", () => {
 
     // Mark today done — twice, to prove idempotency (unique chore+date).
     for (let i = 0; i < 2; i++) {
-      await db
-        .insert(choreLogs)
-        .values({ choreId: chore.id, userId, occurrenceDate: today })
-        .onConflictDoNothing();
+      await sql`
+        insert into chore_logs (chore_id, user_id, occurrence_date)
+        values (${chore.id}, ${userId}, ${today})
+        on conflict (chore_id, occurrence_date) do nothing
+      `;
     }
-    const logs = await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id));
+    const logs = await sql`select * from chore_logs where chore_id = ${chore.id}`;
     expect(logs).toHaveLength(1); // not duplicated
 
     const after = await getMyChores(userId);
@@ -70,11 +71,9 @@ describe.skipIf(!hasDb)("my chores + mark done", () => {
 
     // Mark undone — twice, to prove the delete is idempotent (no row, no error).
     for (let i = 0; i < 2; i++) {
-      await db
-        .delete(choreLogs)
-        .where(and(eq(choreLogs.choreId, chore.id), eq(choreLogs.occurrenceDate, today)));
+      await sql`delete from chore_logs where chore_id = ${chore.id} and occurrence_date = ${today}`;
     }
-    const afterUndo = await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id));
+    const afterUndo = await sql`select * from chore_logs where chore_id = ${chore.id}`;
     expect(afterUndo).toHaveLength(0);
 
     const reverted = await getMyChores(userId);
@@ -82,28 +81,29 @@ describe.skipIf(!hasDb)("my chores + mark done", () => {
   });
 
   it("rejects marking a future occurrence done via the POST route, writing no log", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } = await import("@/db");
-    const { eq } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { POST } = await import("@/app/api/chore-logs/route");
     const { generateInviteCode } = await import("@/lib/household");
 
     const userId = randomUUID();
     profileIds.push(userId);
-    await db.insert(profiles).values({ id: userId, email: `u-${userId}@test.dev`, name: "User" });
+    await sql`insert into profiles (id, email, name) values (${userId}, ${`u-${userId}@test.dev`}, ${"User"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Future House", adminUserId: userId, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Future House"}, ${userId}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${userId}, ${"admin"})`;
 
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Trash", rrule: "FREQ=DAILY", createdBy: userId })
-      .returning();
-    await db.insert(choreAssignments).values({ choreId: chore.id, userId });
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Trash"}, ${"FREQ=DAILY"}, ${userId})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${userId})`;
 
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
     mocked.mockResolvedValue({ id: userId });
@@ -119,13 +119,13 @@ describe.skipIf(!hasDb)("my chores + mark done", () => {
     // A future occurrence is rejected with 400 and persists nothing.
     const tomorrow = toISODate(new Date(Date.now() + 24 * 60 * 60 * 1000));
     expect((await POST(reqWith(tomorrow))).status).toBe(400);
-    const none = await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id));
+    const none = await sql`select * from chore_logs where chore_id = ${chore.id}`;
     expect(none).toHaveLength(0);
 
     // Today still succeeds and writes a single log.
     const today = toISODate(new Date());
     expect((await POST(reqWith(today))).status).toBe(200);
-    const after = await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id));
+    const after = await sql`select * from chore_logs where chore_id = ${chore.id}`;
     expect(after).toHaveLength(1);
   });
 });

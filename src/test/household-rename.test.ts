@@ -18,39 +18,40 @@ function req(url: string, method: string, body: unknown) {
 
 describe.skipIf(!hasDb)("household rename: admin-only PATCH name", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   // Seed an admin + one member. Returns ids.
   async function seedHousehold(name: string) {
-    const { db, profiles, households, memberships } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const admin = randomUUID();
     const m1 = randomUUID();
     profileIds.push(admin, m1);
-    await db.insert(profiles).values([
-      { id: admin, email: `a-${admin}@t.dev`, name: "Admin" },
-      { id: m1, email: `m1-${m1}@t.dev`, name: "Mem One" },
-    ]);
-    const [hh] = await db
-      .insert(households)
-      .values({ name, adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    await sql`
+      insert into profiles (id, email, name) values
+      (${admin}, ${`a-${admin}@t.dev`}, ${"Admin"}),
+      (${m1}, ${`m1-${m1}@t.dev`}, ${"Mem One"})
+    `;
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${name}, ${admin}, ${generateInviteCode()})
+      returning *
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: admin, role: "admin" },
-      { householdId: hh.id, userId: m1, role: "member" },
-    ]);
+    await sql`
+      insert into memberships (household_id, user_id, role) values
+      (${hh.id}, ${admin}, ${"admin"}),
+      (${hh.id}, ${m1}, ${"member"})
+    `;
     return { admin, m1, hh };
   }
 
   async function nameOf(id: string) {
-    const { db, households } = await import("@/db");
-    const { eq } = await import("drizzle-orm");
-    const [row] = await db.select().from(households).where(eq(households.id, id)).limit(1);
+    const { sql } = await import("@/db");
+    const [row] = await sql<{ name: string }[]>`select * from households where id = ${id} limit 1`;
     return row?.name;
   }
 

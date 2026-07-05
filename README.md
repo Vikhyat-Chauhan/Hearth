@@ -5,7 +5,6 @@
 ![React](https://img.shields.io/badge/React-149ECA?logo=react&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?logo=tailwindcss&logoColor=white)
 ![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?logo=supabase&logoColor=white)
-![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-C5F74F?logo=drizzle&logoColor=black)
 ![Google Calendar API](https://img.shields.io/badge/Google_Calendar_API-4285F4?logo=googlecalendar&logoColor=white)
 ![Vitest](https://img.shields.io/badge/Vitest-6E9F18?logo=vitest&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?logo=vercel&logoColor=white)
@@ -42,7 +41,7 @@ bills tracking, and Splitwise-style expense splitting.
 |------------|-------------------------------------------------------------------|
 | Framework  | Next.js (App Router, TypeScript)                                 |
 | Frontend   | React + Tailwind CSS                                             |
-| Database   | Supabase (Postgres) + Drizzle ORM                               |
+| Database   | Supabase (Postgres) — raw SQL via `postgres` (postgres-js)       |
 | Auth       | Google OAuth via Supabase Auth (Sign in with Google + Calendar) |
 | Calendar   | Google Calendar API — two-way sync                              |
 | Deployment | Vercel                                                          |
@@ -83,11 +82,11 @@ src/
     auth/         OAuth callback + sign-out
     page.tsx      Marketing landing; doubles as the sign-in surface
   components/     Shared React components (ui/, states/, dashboard/)
-  db/             Drizzle client + table exports — the only DB entry point
+  db/             `sql` client — the only DB entry point (row shapes in lib/types.ts)
   lib/            Domain logic, validation, calendar sync, crypto, helpers
   middleware.ts   Route protection (redirects unauthed users to /)
   test/           Vitest suite
-drizzle/          Generated SQL migrations + snapshots
+migrations/       Hand-authored SQL migrations + snapshots
 docs/             SPEC, ARCHITECTURE, OPERATIONS
 ```
 
@@ -95,7 +94,7 @@ docs/             SPEC, ARCHITECTURE, OPERATIONS
 
 **Pattern:** authenticate with Supabase Auth → scope every query to the caller's household
 → validate the mutation with zod (`src/lib/validation.ts`) → persist through a single
-Drizzle entry point (`src/db/index.ts`) → fan out best-effort recurring events to each
+`sql` entry point (`src/db/index.ts`) → fan out best-effort recurring events to each
 connected assignee's Google Calendar (`src/lib/calendar.ts`) → reconcile inbound calendar
 edits over a token-authenticated webhook (`/api/calendar/webhook`).
 
@@ -110,11 +109,7 @@ data model, and full request lifecycle.
 
 Tests live in `src/test/` and run on [Vitest](https://vitest.dev). Every feature ships a
 happy-path test plus at least one failure case. Run the full **quality gate** before any
-commit:
-
-```bash
-npm run typecheck && npm run lint && npm run test && npm run build
-```
+commit — see [CONTRIBUTING.md](CONTRIBUTING.md) for the exact command.
 
 ## Scripts
 
@@ -127,8 +122,7 @@ npm run typecheck && npm run lint && npm run test && npm run build
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test` | Run the Vitest suite |
 | `npm run test:watch` | Vitest in watch mode |
-| `npm run db:generate` | Generate Drizzle migrations from the schema |
-| `npm run db:migrate` | Apply migrations |
+| `npm run db:migrate` | Apply pending SQL migrations from `migrations/` |
 
 ## Deployment
 

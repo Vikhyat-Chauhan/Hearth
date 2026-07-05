@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function RenameHouseholdControl({
   householdId,
@@ -15,8 +16,8 @@ export default function RenameHouseholdControl({
 }) {
   const router = useRouter();
   const { toast } = useToast();
+  const { run, busy } = useAsyncAction("Couldn't rename the household");
   const [name, setName] = useState(currentName);
-  const [busy, setBusy] = useState(false);
 
   const trimmed = name.trim();
   const canSave = !busy && trimmed.length > 0 && trimmed !== currentName;
@@ -24,23 +25,16 @@ export default function RenameHouseholdControl({
   async function rename(e: React.FormEvent) {
     e.preventDefault();
     if (!canSave) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/households/${householdId}`, {
+    const ok = await run(() =>
+      fetch(`/api/households/${householdId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
-      });
-      if (!res.ok) {
-        toast("Couldn't rename the household", "error");
-        return;
-      }
+      }),
+    );
+    if (ok) {
       toast("Household renamed");
       router.refresh();
-    } catch {
-      toast("Couldn't rename the household", "error");
-    } finally {
-      setBusy(false);
     }
   }
 

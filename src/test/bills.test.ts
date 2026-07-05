@@ -37,30 +37,30 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("bills read model", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("orders unpaid bills before paid ones", async () => {
-    const { db, profiles, households, memberships, bills } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { listBills } = await import("@/lib/bills");
 
     const uid = randomUUID();
     profileIds.push(uid);
-    await db.insert(profiles).values({ id: uid, email: `b-${uid}@test.dev`, name: "Payer" });
+    await sql`insert into profiles (id, email, name) values (${uid}, ${`b-${uid}@test.dev`}, ${"Payer"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Bill House", adminUserId: uid, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Bill House"}, ${uid}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: uid, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${uid}, ${"admin"})`;
 
-    await db.insert(bills).values({ householdId: hh.id, title: "Paid bill", amountCents: 1000, paid: true, createdBy: uid });
-    await db.insert(bills).values({ householdId: hh.id, title: "Unpaid bill", amountCents: 2000, paid: false, createdBy: uid });
+    await sql`insert into bills (household_id, title, amount_cents, paid, created_by) values (${hh.id}, ${"Paid bill"}, ${1000}, ${true}, ${uid})`;
+    await sql`insert into bills (household_id, title, amount_cents, paid, created_by) values (${hh.id}, ${"Unpaid bill"}, ${2000}, ${false}, ${uid})`;
 
     const list = await listBills(hh.id);
     expect(list).toHaveLength(2);

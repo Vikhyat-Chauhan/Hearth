@@ -21,32 +21,33 @@ const createdHouseholds: string[] = [];
 
 describe.skipIf(!hasDb)("household DB flow", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (createdHouseholds.length) await db.delete(households).where(inArray(households.id, createdHouseholds));
-    if (createdProfiles.length) await db.delete(profiles).where(inArray(profiles.id, createdProfiles));
+    const { sql } = await import("@/db");
+    if (createdHouseholds.length) await sql`delete from households where id in ${sql(createdHouseholds)}`;
+    if (createdProfiles.length) await sql`delete from profiles where id in ${sql(createdProfiles)}`;
   });
 
   it("create → context → join → roles", async () => {
-    const { db, households, memberships, profiles } = await import("@/db");
+    const { sql } = await import("@/db");
     const { getHouseholdContext, listMembers, isAdmin } = await import("@/lib/household");
 
     const adminId = randomUUID();
     const memberId = randomUUID();
     createdProfiles.push(adminId, memberId);
 
-    await db.insert(profiles).values([
-      { id: adminId, email: `admin-${adminId}@test.dev`, name: "Admin" },
-      { id: memberId, email: `member-${memberId}@test.dev`, name: "Member" },
-    ]);
+    await sql`
+      insert into profiles (id, email, name) values
+      (${adminId}, ${`admin-${adminId}@test.dev`}, ${"Admin"}),
+      (${memberId}, ${`member-${memberId}@test.dev`}, ${"Member"})
+    `;
 
     // Admin creates a household.
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Test House", adminUserId: adminId, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Test House"}, ${adminId}, ${generateInviteCode()})
+      returning *
+    `;
     createdHouseholds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: adminId, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${adminId}, ${"admin"})`;
 
     // Admin's context reflects the household and admin role.
     const ctx = await getHouseholdContext(adminId);
@@ -55,7 +56,7 @@ describe.skipIf(!hasDb)("household DB flow", () => {
     expect(await isAdmin(adminId, hh.id)).toBe(true);
 
     // A member joins.
-    await db.insert(memberships).values({ householdId: hh.id, userId: memberId, role: "member" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${memberId}, ${"member"})`;
     expect(await isAdmin(memberId, hh.id)).toBe(false);
 
     const members = await listMembers(hh.id);

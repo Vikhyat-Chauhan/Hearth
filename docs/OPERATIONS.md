@@ -88,7 +88,7 @@ boundary once approved.
 
 ## Supabase Row-Level Security (defense-in-depth)
 
-Migration `drizzle/0005_*` enables RLS + household-scoped policies on the user/household
+Migration `migrations/0005_*` enables RLS + household-scoped policies on the user/household
 tables. **Caveat:** the app connects to Postgres via `DATABASE_URL` (the privileged pooler
 role), which **bypasses RLS** — so it adds no protection for current code paths. It is
 belt-and-suspenders that only pays off if a future path queries via the Supabase anon key

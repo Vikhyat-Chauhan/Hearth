@@ -1,8 +1,7 @@
 // Chore read model (server-only): the chores assigned to a user, each with its
 // upcoming occurrences and which of those are already marked done.
 
-import { eq, and, inArray, gte, lt } from "drizzle-orm";
-import { db, chores, choreAssignments, choreLogs, profiles } from "@/db";
+import { sql } from "@/db";
 import { getHouseholdContext } from "@/lib/household";
 import { nextOccurrences, toISODate } from "@/lib/recurrence";
 
@@ -41,24 +40,20 @@ export async function getMyChores(
   const ctx = await getHouseholdContext(userId);
   if (!ctx) return [];
 
-  const rows = await db
-    .select({
-      id: chores.id,
-      title: chores.title,
-      description: chores.description,
-      rrule: chores.rrule,
-      scheduleFrom: chores.scheduleFrom,
-      createdAt: chores.createdAt,
-    })
-    .from(chores)
-    .innerJoin(choreAssignments, eq(choreAssignments.choreId, chores.id))
-    .where(
-      and(
-        eq(choreAssignments.userId, userId),
-        eq(chores.householdId, ctx.household.id),
-        eq(chores.active, true),
-      ),
-    );
+  const rows = await sql<ChoreRow[]>`
+    select
+      c.id,
+      c.title,
+      c.description,
+      c.rrule,
+      c.schedule_from,
+      c.created_at
+    from chores c
+    inner join chore_assignments ca on ca.chore_id = c.id
+    where ca.user_id = ${userId}
+      and c.household_id = ${ctx.household.id}
+      and c.active = true
+  `;
 
   return buildChoreViews(rows, userId, upcoming, today);
 }
@@ -76,18 +71,18 @@ export async function getHouseholdChores(
   const ctx = await getHouseholdContext(userId);
   if (!ctx) return [];
 
-  const rows = await db
-    .select({
-      id: chores.id,
-      title: chores.title,
-      description: chores.description,
-      rrule: chores.rrule,
-      scheduleFrom: chores.scheduleFrom,
-      createdAt: chores.createdAt,
-    })
-    .from(chores)
-    .where(and(eq(chores.householdId, ctx.household.id), eq(chores.active, true)))
-    .orderBy(chores.createdAt);
+  const rows = await sql<ChoreRow[]>`
+    select
+      c.id,
+      c.title,
+      c.description,
+      c.rrule,
+      c.schedule_from,
+      c.created_at
+    from chores c
+    where c.household_id = ${ctx.household.id} and c.active = true
+    order by c.created_at
+  `;
 
   return buildChoreViews(rows, userId, upcoming, today);
 }
@@ -147,53 +142,53 @@ export async function getChoreHistory(
 
   // All chores in the household (incl. recently deactivated ones — their recent
   // past occurrences still belong in history).
-  const choreRows = await db
-    .select({
-      id: chores.id,
-      title: chores.title,
-      rrule: chores.rrule,
-      scheduleFrom: chores.scheduleFrom,
-      createdAt: chores.createdAt,
-    })
-    .from(chores)
-    .where(eq(chores.householdId, ctx.household.id));
+  const choreRows = await sql<
+    { id: string; title: string; rrule: string; scheduleFrom: string | null; createdAt: Date }[]
+  >`
+    select id, title, rrule, schedule_from, created_at
+    from chores
+    where household_id = ${ctx.household.id}
+  `;
 
   if (choreRows.length === 0) return [];
   const choreIds = choreRows.map((c) => c.id);
 
   // Completions in the window, keyed by `${choreId}|${occurrenceDate}`.
-  const logRows = await db
-    .select({
-      choreId: choreLogs.choreId,
-      occurrenceDate: choreLogs.occurrenceDate,
-      completedById: choreLogs.userId,
-      completedByName: profiles.name,
-      completedByEmail: profiles.email,
-      completedAt: choreLogs.completedAt,
-    })
-    .from(choreLogs)
-    .innerJoin(profiles, eq(choreLogs.userId, profiles.id))
-    .where(
-      and(
-        inArray(choreLogs.choreId, choreIds),
-        gte(choreLogs.occurrenceDate, cutoff),
-        lt(choreLogs.occurrenceDate, today),
-      ),
-    );
+  const logRows = await sql<
+    {
+      choreId: string;
+      occurrenceDate: string;
+      completedById: string;
+      completedByName: string | null;
+      completedByEmail: string;
+      completedAt: Date;
+    }[]
+  >`
+    select
+      cl.chore_id,
+      cl.occurrence_date,
+      cl.user_id as completed_by_id,
+      p.name as completed_by_name,
+      p.email as completed_by_email,
+      cl.completed_at
+    from chore_logs cl
+    inner join profiles p on cl.user_id = p.id
+    where cl.chore_id in ${sql(choreIds)}
+      and cl.occurrence_date >= ${cutoff}
+      and cl.occurrence_date < ${today}
+  `;
   const logByOccurrence = new Map<string, (typeof logRows)[number]>();
   for (const l of logRows) logByOccurrence.set(`${l.choreId}|${l.occurrenceDate}`, l);
 
   // Assignee roster per chore (named) — who an overdue occurrence belongs to.
-  const assignRows = await db
-    .select({
-      choreId: choreAssignments.choreId,
-      userId: choreAssignments.userId,
-      name: profiles.name,
-      email: profiles.email,
-    })
-    .from(choreAssignments)
-    .innerJoin(profiles, eq(choreAssignments.userId, profiles.id))
-    .where(inArray(choreAssignments.choreId, choreIds));
+  const assignRows = await sql<
+    { choreId: string; userId: string; name: string | null; email: string }[]
+  >`
+    select ca.chore_id, ca.user_id, p.name, p.email
+    from chore_assignments ca
+    inner join profiles p on ca.user_id = p.id
+    where ca.chore_id in ${sql(choreIds)}
+  `;
   const assigneesByChore = new Map<string, ChoreHistoryPerson[]>();
   for (const a of assignRows) {
     if (!assigneesByChore.has(a.choreId)) assigneesByChore.set(a.choreId, []);
@@ -264,10 +259,11 @@ async function buildChoreViews(
   const choreIds = rows.map((r) => r.id);
 
   // Completed occurrences across all of these chores (any assignee counts).
-  const logs = await db
-    .select({ choreId: choreLogs.choreId, occurrenceDate: choreLogs.occurrenceDate })
-    .from(choreLogs)
-    .where(inArray(choreLogs.choreId, choreIds));
+  const logs = await sql<{ choreId: string; occurrenceDate: string }[]>`
+    select chore_id, occurrence_date
+    from chore_logs
+    where chore_id in ${sql(choreIds)}
+  `;
   const doneByChore = new Map<string, Set<string>>();
   for (const l of logs) {
     if (!doneByChore.has(l.choreId)) doneByChore.set(l.choreId, new Set());
@@ -275,16 +271,14 @@ async function buildChoreViews(
   }
 
   // Full assignee roster per chore (named, so the UI can show "Shared with …").
-  const assignRows = await db
-    .select({
-      choreId: choreAssignments.choreId,
-      userId: choreAssignments.userId,
-      name: profiles.name,
-      email: profiles.email,
-    })
-    .from(choreAssignments)
-    .innerJoin(profiles, eq(choreAssignments.userId, profiles.id))
-    .where(inArray(choreAssignments.choreId, choreIds));
+  const assignRows = await sql<
+    { choreId: string; userId: string; name: string | null; email: string }[]
+  >`
+    select ca.chore_id, ca.user_id, p.name, p.email
+    from chore_assignments ca
+    inner join profiles p on ca.user_id = p.id
+    where ca.chore_id in ${sql(choreIds)}
+  `;
   const assigneesByChore = new Map<string, ChoreAssignee[]>();
   for (const a of assignRows) {
     if (!assigneesByChore.has(a.choreId)) assigneesByChore.set(a.choreId, []);
@@ -314,10 +308,10 @@ async function buildChoreViews(
 
 /** True if the user is an assignee of the chore (authorizes marking it done). */
 export async function isAssignee(userId: string, choreId: string): Promise<boolean> {
-  const rows = await db
-    .select({ choreId: choreAssignments.choreId })
-    .from(choreAssignments)
-    .where(and(eq(choreAssignments.userId, userId), eq(choreAssignments.choreId, choreId)))
-    .limit(1);
+  const rows = await sql<{ choreId: string }[]>`
+    select chore_id from chore_assignments
+    where user_id = ${userId} and chore_id = ${choreId}
+    limit 1
+  `;
   return rows.length > 0;
 }

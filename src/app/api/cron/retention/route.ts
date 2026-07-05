@@ -8,12 +8,10 @@
 // swallowed inside pruneOldData and never fail the whole run.
 
 import { pruneOldData } from "@/lib/retention";
-import { ok, unauthorized, withErrorHandling } from "@/lib/api";
+import { hasCronSecret, ok, unauthorized, withErrorHandling } from "@/lib/api";
 
 export const GET = withErrorHandling(async (req: Request) => {
-  const secret = process.env.CRON_SECRET;
-  // No secret configured → refuse rather than run wide open.
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!hasCronSecret(req)) {
     return unauthorized();
   }
 

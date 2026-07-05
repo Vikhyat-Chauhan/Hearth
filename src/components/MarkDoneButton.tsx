@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function MarkDoneButton({
   choreId,
@@ -19,32 +20,21 @@ export default function MarkDoneButton({
   const router = useRouter();
   const { toast } = useToast();
   const [isDone, setIsDone] = useState(done);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const { run, busy, error } = useAsyncAction("Couldn't mark it done");
 
   async function mark() {
     if (isDone || busy) return;
-    setBusy(true);
-    setError(false);
-    try {
-      const res = await fetch("/api/chore-logs", {
+    const ok = await run(() =>
+      fetch("/api/chore-logs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ choreId, occurrenceDate }),
-      });
-      if (!res.ok) {
-        setError(true);
-        toast("Couldn't mark it done", "error");
-        return;
-      }
+      }),
+    );
+    if (ok) {
       setIsDone(true);
       toast("Nice — marked done");
       router.refresh();
-    } catch {
-      setError(true);
-      toast("Couldn't mark it done", "error");
-    } finally {
-      setBusy(false);
     }
   }
 

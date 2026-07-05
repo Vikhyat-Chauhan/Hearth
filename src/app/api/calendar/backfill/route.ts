@@ -1,11 +1,11 @@
 // POST /api/calendar/backfill — create/refresh the current user's Google Calendar
 // events for every chore already assigned to them. Used after a member connects
 // Google later. Best-effort and idempotent (CalendarLink upsert per chore/user).
-import { eq, and } from "drizzle-orm";
-import { db, chores, choreAssignments, calendarLinks, profiles } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { syncChoreToAssignees } from "@/lib/chore-sync";
 import { ensureWatch } from "@/lib/calendar-twoway";
+import { getGoogleRefreshToken } from "@/lib/profile";
 import { ok, unauthorized, badRequest, withErrorHandling } from "@/lib/api";
 
 export const POST = withErrorHandling(async (req: Request) => {
@@ -13,27 +13,26 @@ export const POST = withErrorHandling(async (req: Request) => {
   if (!user) return unauthorized();
 
   // Must have Google connected (a stored refresh token) to write events.
-  const [profile] = await db
-    .select({ tok: profiles.googleRefreshTokenEnc })
-    .from(profiles)
-    .where(eq(profiles.id, user.id))
-    .limit(1);
-  if (!profile?.tok) {
+  const tokenEnc = await getGoogleRefreshToken(user.id);
+  if (!tokenEnc) {
     return badRequest("Connect Google Calendar first, then try again");
   }
 
-  const assigned = await db
-    .select({
-      id: chores.id,
-      title: chores.title,
-      description: chores.description,
-      rrule: chores.rrule,
-      scheduleFrom: chores.scheduleFrom,
-      createdAt: chores.createdAt,
-    })
-    .from(chores)
-    .innerJoin(choreAssignments, eq(choreAssignments.choreId, chores.id))
-    .where(and(eq(choreAssignments.userId, user.id), eq(chores.active, true)));
+  const assigned = await sql<
+    {
+      id: string;
+      title: string;
+      description: string | null;
+      rrule: string;
+      scheduleFrom: string | null;
+      createdAt: Date;
+    }[]
+  >`
+    select c.id, c.title, c.description, c.rrule, c.schedule_from, c.created_at
+    from chores c
+    inner join chore_assignments ca on ca.chore_id = c.id
+    where ca.user_id = ${user.id} and c.active = true
+  `;
 
   for (const chore of assigned) {
     await syncChoreToAssignees(chore, [user.id]);
@@ -48,10 +47,9 @@ export const POST = withErrorHandling(async (req: Request) => {
     console.error("[calendar/backfill] auto-enable two-way sync failed:", err);
   }
 
-  const linkCount = await db
-    .select({ id: calendarLinks.id })
-    .from(calendarLinks)
-    .where(eq(calendarLinks.userId, user.id));
+  const linkCount = await sql<{ id: string }[]>`
+    select id from calendar_links where user_id = ${user.id}
+  `;
 
   return ok({ assigned: assigned.length, synced: linkCount.length });
 });

@@ -3,8 +3,7 @@
 // CalendarLink bookkeeping. Best-effort: every per-assignee failure is caught
 // and logged so chore persistence is never blocked.
 
-import { eq, and } from "drizzle-orm";
-import { db, profiles, calendarLinks } from "@/db";
+import { sql } from "@/db";
 import {
   syncChoreEvent,
   deleteChoreEvent,
@@ -12,16 +11,8 @@ import {
   restoreChoreInstance,
 } from "@/lib/calendar";
 import { firstOccurrence, toISODate } from "@/lib/recurrence";
-import type { Chore } from "@/lib/types";
-
-async function refreshTokenFor(userId: string): Promise<string | null> {
-  const [p] = await db
-    .select({ tok: profiles.googleRefreshTokenEnc })
-    .from(profiles)
-    .where(eq(profiles.id, userId))
-    .limit(1);
-  return p?.tok ?? null;
-}
+import { getGoogleRefreshToken } from "@/lib/profile";
+import type { Chore, CalendarLink } from "@/lib/types";
 
 /**
  * Create/update the chore's calendar event for each given assignee. Upserts a
@@ -39,12 +30,12 @@ export async function syncChoreToAssignees(
 
   for (const userId of assigneeIds) {
     try {
-      const tokenEnc = await refreshTokenFor(userId);
-      const [link] = await db
-        .select()
-        .from(calendarLinks)
-        .where(and(eq(calendarLinks.choreId, chore.id), eq(calendarLinks.userId, userId)))
-        .limit(1);
+      const tokenEnc = await getGoogleRefreshToken(userId);
+      const [link] = await sql<CalendarLink[]>`
+        select * from calendar_links
+        where chore_id = ${chore.id} and user_id = ${userId}
+        limit 1
+      `;
 
       const res = await syncChoreEvent(
         tokenEnc,
@@ -54,17 +45,16 @@ export async function syncChoreToAssignees(
       if (res.status !== "synced") continue;
 
       if (link) {
-        await db
-          .update(calendarLinks)
-          .set({ externalEventId: res.externalEventId, lastSyncedAt: new Date() })
-          .where(eq(calendarLinks.id, link.id));
+        await sql`
+          update calendar_links
+          set external_event_id = ${res.externalEventId}, last_synced_at = ${new Date()}
+          where id = ${link.id}
+        `;
       } else {
-        await db.insert(calendarLinks).values({
-          userId,
-          choreId: chore.id,
-          provider: "google",
-          externalEventId: res.externalEventId,
-        });
+        await sql`
+          insert into calendar_links (user_id, chore_id, provider, external_event_id)
+          values (${userId}, ${chore.id}, ${"google"}, ${res.externalEventId})
+        `;
       }
     } catch (err) {
       console.error(`[chore-sync] event sync failed for user ${userId}, chore ${chore.id}:`, err);
@@ -78,17 +68,39 @@ export async function syncChoreToAssignees(
  * assignees if none specified) and remove their CalendarLink rows.
  */
 export async function unsyncChore(choreId: string, userIds?: string[]): Promise<void> {
-  const links = await db.select().from(calendarLinks).where(eq(calendarLinks.choreId, choreId));
+  const links = await sql<CalendarLink[]>`
+    select * from calendar_links where chore_id = ${choreId}
+  `;
   const targets = userIds ? links.filter((l) => userIds.includes(l.userId)) : links;
 
   for (const link of targets) {
     try {
-      const tokenEnc = await refreshTokenFor(link.userId);
+      const tokenEnc = await getGoogleRefreshToken(link.userId);
       await deleteChoreEvent(tokenEnc, link.externalEventId);
     } catch (err) {
       console.error(`[chore-sync] event delete failed for user ${link.userId}, chore ${choreId}:`, err);
     } finally {
-      await db.delete(calendarLinks).where(eq(calendarLinks.id, link.id));
+      await sql`delete from calendar_links where id = ${link.id}`;
+    }
+  }
+}
+
+/**
+ * Run `action` for every assignee linked to `choreId`, best-effort: each
+ * per-assignee failure is caught and logged under `label`, never thrown.
+ */
+async function forEachLink(
+  choreId: string,
+  label: string,
+  action: (link: CalendarLink, tokenEnc: string | null) => Promise<void>,
+): Promise<void> {
+  const links = await sql<CalendarLink[]>`select * from calendar_links where chore_id = ${choreId}`;
+  for (const link of links) {
+    try {
+      const tokenEnc = await getGoogleRefreshToken(link.userId);
+      await action(link, tokenEnc);
+    } catch (err) {
+      console.error(`[chore-sync] ${label} failed for user ${link.userId}, chore ${choreId}:`, err);
     }
   }
 }
@@ -96,46 +108,27 @@ export async function unsyncChore(choreId: string, userIds?: string[]): Promise<
 /**
  * Cancel a single occurrence on every assignee's calendar — called when an
  * assignee marks that occurrence done (shared completion). The recurring event
- * and its CalendarLink stay; only that one instance is removed. Best-effort:
- * each per-assignee failure is caught and logged, never thrown.
+ * and its CalendarLink stay; only that one instance is removed.
  */
 export async function cancelOccurrenceOnCalendars(
   choreId: string,
   occurrenceDate: string,
 ): Promise<void> {
-  const links = await db.select().from(calendarLinks).where(eq(calendarLinks.choreId, choreId));
-  for (const link of links) {
-    try {
-      const tokenEnc = await refreshTokenFor(link.userId);
-      await cancelChoreInstance(tokenEnc, link.externalEventId, occurrenceDate);
-    } catch (err) {
-      console.error(
-        `[chore-sync] instance cancel failed for user ${link.userId}, chore ${choreId} @ ${occurrenceDate}:`,
-        err,
-      );
-    }
-  }
+  await forEachLink(choreId, `instance cancel @ ${occurrenceDate}`, (link, tokenEnc) =>
+    cancelChoreInstance(tokenEnc, link.externalEventId, occurrenceDate),
+  );
 }
 
 /**
  * Restore a single occurrence on every assignee's calendar — the inverse of
  * `cancelOccurrenceOnCalendars`, called when an assignee marks that occurrence
- * undone. Best-effort: each per-assignee failure is caught and logged, never thrown.
+ * undone.
  */
 export async function restoreOccurrenceOnCalendars(
   choreId: string,
   occurrenceDate: string,
 ): Promise<void> {
-  const links = await db.select().from(calendarLinks).where(eq(calendarLinks.choreId, choreId));
-  for (const link of links) {
-    try {
-      const tokenEnc = await refreshTokenFor(link.userId);
-      await restoreChoreInstance(tokenEnc, link.externalEventId, occurrenceDate);
-    } catch (err) {
-      console.error(
-        `[chore-sync] instance restore failed for user ${link.userId}, chore ${choreId} @ ${occurrenceDate}:`,
-        err,
-      );
-    }
-  }
+  await forEachLink(choreId, `instance restore @ ${occurrenceDate}`, (link, tokenEnc) =>
+    restoreChoreInstance(tokenEnc, link.externalEventId, occurrenceDate),
+  );
 }

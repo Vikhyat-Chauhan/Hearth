@@ -33,6 +33,17 @@ export function serverError(error = "Something went wrong") {
   return NextResponse.json({ error }, { status: 500 });
 }
 
+/** Extract the last path segment (before any query string) as an `[id]` route param. */
+export function idFromUrl(req: Request): string {
+  return new URL(req.url).pathname.split("/").pop()!;
+}
+
+/** True if the request carries the correct `Authorization: Bearer <CRON_SECRET>` header. */
+export function hasCronSecret(req: Request): boolean {
+  const secret = process.env.CRON_SECRET;
+  return !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
+}
+
 type Handler = (req: Request) => Promise<Response> | Response;
 
 /**

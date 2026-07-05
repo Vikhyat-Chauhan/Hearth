@@ -5,6 +5,14 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/** Return a new Set with `value` toggled in/out of `set`. */
+export function toggleInSet<T>(set: Set<T>, value: T): Set<T> {
+  const next = new Set(set);
+  if (next.has(value)) next.delete(value);
+  else next.add(value);
+  return next;
+}
+
 // --- Money. Amounts are stored as integer cents; never use floats for math. ---
 
 /** Format integer cents as a currency string, e.g. 1234 → "$12.34". */
@@ -59,6 +67,21 @@ export function formatOccurrenceDate(isoDate: string, todayIso: string = localIS
 /** Clock time for a completion timestamp, e.g. "7:42 PM". */
 export function formatClockTime(date: Date): string {
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+/**
+ * Short UTC-anchored date label for a "YYYY-MM-DD" string, e.g. "Jun 15" or,
+ * with `weekday: true`, "Mon, Jun 15". Parsed as UTC to avoid a timezone shift
+ * moving the displayed date off the stored one.
+ */
+export function formatShortDate(isoDate: string, opts: { weekday?: boolean } = {}): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
+    ...(opts.weekday ? { weekday: "short" as const } : {}),
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 function localISODate(): string {

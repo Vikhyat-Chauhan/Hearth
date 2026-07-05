@@ -4,9 +4,8 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/supabase/server";
 import { getHouseholdContext, getProfileName } from "@/lib/household";
 import { listShoppingItems } from "@/lib/shopping";
-import { EmptyState } from "@/components/states";
+import { EmptyState, NoHouseholdEmptyState } from "@/components/states";
 import PageHeader from "@/components/ui/PageHeader";
-import LinkButton from "@/components/ui/LinkButton";
 import ShoppingForm from "@/components/ShoppingForm";
 import ShoppingToggle from "@/components/ShoppingToggle";
 import DeleteButton from "@/components/DeleteButton";
@@ -18,14 +17,10 @@ export default async function ShoppingPage() {
   const ctx = await getHouseholdContext(user.id);
   if (!ctx) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-12">
-        <EmptyState
-          title="No household yet"
-          description="Create or join a household to use the shopping list."
-          icon="🛒"
-          action={<LinkButton href="/household">Go to household</LinkButton>}
-        />
-      </main>
+      <NoHouseholdEmptyState
+        description="Create or join a household to use the shopping list."
+        icon="🛒"
+      />
     );
   }
 

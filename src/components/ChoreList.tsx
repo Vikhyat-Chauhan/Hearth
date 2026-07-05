@@ -8,17 +8,8 @@
 import Link from "next/link";
 import type { MyChore, ChoreAssignee } from "@/lib/chores";
 import { isFutureOccurrence } from "@/lib/recurrence";
+import { formatShortDate } from "@/lib/utils";
 import MarkDoneButton from "@/components/MarkDoneButton";
-
-function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 /** Join names naturally: ["A"]→"A", ["A","B"]→"A and B", ["A","B","C"]→"A, B and C". */
 function joinNames(names: string[]): string {
@@ -141,7 +132,7 @@ export default function ChoreList({
       {sections.map((section) => (
         <section key={section.date}>
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-            {formatDate(section.date)}
+            {formatShortDate(section.date, { weekday: true })}
           </h2>
           <ul className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
             {section.rows.map(renderRow)}

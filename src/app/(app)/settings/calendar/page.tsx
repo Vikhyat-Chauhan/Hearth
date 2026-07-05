@@ -1,9 +1,9 @@
 // Connect Google later + backfill (P1). Shows the user's connection status and
 // lets them connect Google Calendar and sync their existing chores onto it.
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db, profiles, calendarChannels } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
+import { getGoogleRefreshToken } from "@/lib/profile";
 import ConnectCalendar from "@/components/ConnectCalendar";
 import TwoWaySync from "@/components/TwoWaySync";
 import PageHeader from "@/components/ui/PageHeader";
@@ -12,19 +12,10 @@ export default async function CalendarSettingsPage() {
   const user = await getUser();
   if (!user) redirect("/");
 
-  const [profile] = await db
-    .select({ tok: profiles.googleRefreshTokenEnc })
-    .from(profiles)
-    .where(eq(profiles.id, user.id))
-    .limit(1);
-  const connected = !!profile?.tok;
+  const connected = !!(await getGoogleRefreshToken(user.id));
 
   const channels = connected
-    ? await db
-        .select({ id: calendarChannels.id })
-        .from(calendarChannels)
-        .where(eq(calendarChannels.userId, user.id))
-        .limit(1)
+    ? await sql<{ id: string }[]>`select id from calendar_channels where user_id = ${user.id} limit 1`
     : [];
   const twoWayActive = channels.length > 0;
 

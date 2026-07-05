@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function LeaveHouseholdButton({
   householdId,
@@ -16,7 +16,7 @@ export default function LeaveHouseholdButton({
   const router = useRouter();
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useAsyncAction("Couldn't leave the household");
 
   async function leave() {
     if (busy) return;
@@ -28,24 +28,17 @@ export default function LeaveHouseholdButton({
       destructive: true,
     });
     if (!confirmed) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/households/leave", {
+    const ok = await run(() =>
+      fetch("/api/households/leave", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ householdId }),
-      });
-      if (!res.ok) {
-        toast("Couldn't leave the household", "error");
-        return;
-      }
+      }),
+    );
+    if (ok) {
       toast(`You left ${householdName}`);
       router.push("/");
       router.refresh();
-    } catch {
-      toast("Couldn't leave the household", "error");
-    } finally {
-      setBusy(false);
     }
   }
 

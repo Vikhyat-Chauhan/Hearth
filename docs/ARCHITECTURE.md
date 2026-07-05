@@ -7,39 +7,13 @@ steering guide, which carries the authoritative coding rules).
 ## Stack at a glance
 
 Next.js App Router (TypeScript) on Vercel, React + Tailwind on the front end, Supabase
-(Postgres) reached through Drizzle ORM, and Google OAuth via Supabase Auth. Google
-Calendar is the one external integration.
+(Postgres) reached through raw parameterized SQL via `postgres` (postgres-js), and
+Google OAuth via Supabase Auth. Google Calendar is the one external integration.
 
 ## Directory map
 
-| Path | Purpose |
-|------|---------|
-| `src/app/(app)/` | Authenticated pages (chores, household, settings, board, shopping, bills, expenses) |
-| `src/app/api/` | API route handlers — one folder per resource |
-| `src/app/auth/callback/` | OAuth callback — exchanges the code, captures + encrypts the Google refresh token |
-| `src/app/auth/signout/` | Sign-out route |
-| `src/app/page.tsx` | Marketing landing; doubles as the sign-in surface (no `/login` page) |
-| `src/app/error.tsx` · `loading.tsx` · `not-found.tsx` | App-level error boundary / loading / 404 |
-| `src/middleware.ts` | Route protection — redirects unauthenticated `(app)` requests to `/` |
-| `src/lib/calendar.ts` | **Only** module that calls the Google Calendar API (create/update/delete events, watch) |
-| `src/lib/calendar-twoway.ts` | Two-way sync: reconciles changes pushed from Google's webhook |
-| `src/lib/crypto.ts` | Encrypt/decrypt the Google refresh token at rest (`TOKEN_ENC_KEY`) |
-| `src/lib/env.ts` | `assertServerEnv` — fails the production boot if required env vars are missing |
-| `src/lib/ratelimit.ts` | Small in-memory per-user throttle (best-effort; Vercel WAF is the real control) |
-| `src/lib/api.ts` | Consistent JSON responses + `withErrorHandling` wrapper for routes |
-| `src/lib/validation.ts` | zod schemas per entity (create/update) |
-| `src/lib/types.ts` | Shared types / data shapes |
-| `src/lib/recurrence.ts` | RRULE parsing / next-occurrence helpers |
-| `src/lib/{household,chores,chore-sync,announcements,shopping,bills,expenses}.ts` | Per-domain logic |
-| `src/lib/{utils,ui}.ts` | Shared utilities (incl. money-as-cents helpers) |
-| `src/lib/supabase/` | Supabase client helpers (`client.ts` browser + `server.ts` server) |
-| `src/components/ui/` | UI primitives (Button, Card, PageHeader, ConfirmDialog, Toast, …) |
-| `src/components/states/` | Loading / Empty / Error primitives — reuse everywhere |
-| `src/components/dashboard/` | Home dashboard widgets |
-| `src/db/index.ts` | DB client + table exports — the single DB entry point |
-| `src/db/schema.ts` | Drizzle schema — the source of truth for the database shape |
-| `src/test/` | Vitest setup + tests |
-| `drizzle/` | Generated SQL migrations + snapshots |
+See the directory map in [CLAUDE.md](../CLAUDE.md#directory-map) for the canonical
+path-by-path breakdown — kept in one place so it doesn't drift out of sync.
 
 ## Data model
 
@@ -81,8 +55,8 @@ Every mutating, user-owned route follows the same shape:
    an admin action gets `403`).
 3. **Validate** — parse the body with the entity's zod schema (`src/lib/validation.ts`);
    invalid input is rejected with `badRequest()` and never reaches the DB.
-4. **Persist** — write through `src/db/index.ts` only; no file imports the Drizzle client
-   directly.
+4. **Persist** — write through `src/db/index.ts` only; no file imports the `postgres`
+   client directly.
 5. **Respond** — wrap the handler in `withErrorHandling` (`src/lib/api.ts`) so an
    unexpected throw becomes a structured `500` instead of leaking a stack. Helpers:
    `ok`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `tooManyRequests`.
@@ -122,7 +96,7 @@ and return JSON `401` rather than redirecting.
 
 ## Conventions
 
-- **All DB access through `src/db/index.ts`.** Never import the Drizzle client elsewhere.
+- **All DB access through `src/db/index.ts`.** Never import the `postgres` client elsewhere.
 - **Recurrence is an RRULE** (RFC 5545) string stored verbatim on `chores.rrule`.
 - **Shared-chore completion is any-one-marks-it**; a repeat mark is idempotent, not an error.
 - **Refresh tokens are encrypted at rest** (`google_refresh_token_enc`, `TOKEN_ENC_KEY`)

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useToast } from "@/components/ui/Toast";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function BillPaidToggle({
   billId,
@@ -12,33 +12,22 @@ export default function BillPaidToggle({
   paid: boolean;
 }) {
   const router = useRouter();
-  const { toast } = useToast();
+  const { run, busy } = useAsyncAction("Couldn't update the bill");
   const [isPaid, setIsPaid] = useState(paid);
-  const [busy, setBusy] = useState(false);
 
   async function toggle() {
     if (busy) return;
     const next = !isPaid;
-    setBusy(true);
     setIsPaid(next); // optimistic
-    try {
-      const res = await fetch(`/api/bills/${billId}`, {
+    const ok = await run(() =>
+      fetch(`/api/bills/${billId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paid: next }),
-      });
-      if (!res.ok) {
-        setIsPaid(!next);
-        toast("Couldn't update the bill", "error");
-        return;
-      }
-      router.refresh();
-    } catch {
-      setIsPaid(!next);
-      toast("Couldn't update the bill", "error");
-    } finally {
-      setBusy(false);
-    }
+      }),
+    );
+    if (ok) router.refresh();
+    else setIsPaid(!next);
   }
 
   return (

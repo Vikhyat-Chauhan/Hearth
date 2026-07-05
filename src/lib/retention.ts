@@ -5,8 +5,7 @@
 // Best-effort by row class: each delete is independent, so one failing query never
 // blocks the others. Nothing here is reversible — windows default generously.
 
-import { and, eq, lt } from "drizzle-orm";
-import { db, choreLogs, announcements, shoppingItems } from "@/db";
+import { sql } from "@/db";
 import { toISODate } from "@/lib/recurrence";
 
 /** Read an integer env var, falling back to `def` when unset or non-numeric. */
@@ -42,10 +41,10 @@ export async function pruneOldData(): Promise<PruneResult> {
   // chore_logs.occurrence_date is a DATE column → compare against an ISO date string.
   try {
     const cutoff = toISODate(cutoffDate(days("RETENTION_CHORELOG_DAYS", 90)));
-    const rows = await db
-      .delete(choreLogs)
-      .where(lt(choreLogs.occurrenceDate, cutoff))
-      .returning({ id: choreLogs.id });
+    const rows = await sql<{ id: string }[]>`
+      delete from chore_logs where occurrence_date < ${cutoff}
+      returning id
+    `;
     result.choreLogs = rows.length;
   } catch (err) {
     console.error("[retention] prune chore_logs failed:", err);
@@ -54,10 +53,10 @@ export async function pruneOldData(): Promise<PruneResult> {
   // announcements.created_at is a timestamptz → compare against a Date.
   try {
     const cutoff = cutoffDate(days("RETENTION_ANNOUNCEMENT_DAYS", 90));
-    const rows = await db
-      .delete(announcements)
-      .where(lt(announcements.createdAt, cutoff))
-      .returning({ id: announcements.id });
+    const rows = await sql<{ id: string }[]>`
+      delete from announcements where created_at < ${cutoff}
+      returning id
+    `;
     result.announcements = rows.length;
   } catch (err) {
     console.error("[retention] prune announcements failed:", err);
@@ -66,10 +65,10 @@ export async function pruneOldData(): Promise<PruneResult> {
   // Only checked-off shopping items are pruned; open items stay regardless of age.
   try {
     const cutoff = cutoffDate(days("RETENTION_SHOPPING_DAYS", 30));
-    const rows = await db
-      .delete(shoppingItems)
-      .where(and(eq(shoppingItems.checked, true), lt(shoppingItems.createdAt, cutoff)))
-      .returning({ id: shoppingItems.id });
+    const rows = await sql<{ id: string }[]>`
+      delete from shopping_items where checked = true and created_at < ${cutoff}
+      returning id
+    `;
     result.shoppingItems = rows.length;
   } catch (err) {
     console.error("[retention] prune shopping_items failed:", err);

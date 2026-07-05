@@ -6,18 +6,10 @@
 // failed watch never blocks anything.
 
 import { randomUUID, randomBytes } from "node:crypto";
-import { eq, lt, isNotNull, and } from "drizzle-orm";
-import { db, profiles, calendarLinks, calendarChannels } from "@/db";
+import { sql } from "@/db";
 import { watchCalendar, getEventStatus } from "@/lib/calendar";
-
-async function refreshTokenFor(userId: string): Promise<string | null> {
-  const [p] = await db
-    .select({ tok: profiles.googleRefreshTokenEnc })
-    .from(profiles)
-    .where(eq(profiles.id, userId))
-    .limit(1);
-  return p?.tok ?? null;
-}
+import { getGoogleRefreshToken } from "@/lib/profile";
+import type { CalendarLink } from "@/lib/types";
 
 export type RegisterWatchResult =
   | { status: "watching"; channelId: string }
@@ -32,7 +24,7 @@ export async function registerWatch(
   userId: string,
   webhookAddress: string,
 ): Promise<RegisterWatchResult> {
-  const tokenEnc = await refreshTokenFor(userId);
+  const tokenEnc = await getGoogleRefreshToken(userId);
   if (!tokenEnc) return { status: "skipped" };
 
   const channelId = randomUUID();
@@ -42,13 +34,16 @@ export async function registerWatch(
   const res = await watchCalendar(tokenEnc, { channelId, address: webhookAddress, token: channelToken });
   if (res.status !== "watching") return { status: "skipped" };
 
-  await db.insert(calendarChannels).values({
-    userId,
-    channelId,
-    token: channelToken,
-    resourceId: res.resourceId,
-    expiration: res.expiration ? new Date(res.expiration) : null,
-  });
+  await sql`
+    insert into calendar_channels (user_id, channel_id, token, resource_id, expiration)
+    values (
+      ${userId},
+      ${channelId},
+      ${channelToken},
+      ${res.resourceId},
+      ${res.expiration ? new Date(res.expiration) : null}
+    )
+  `;
 
   return { status: "watching", channelId };
 }
@@ -60,16 +55,15 @@ export type EnsureWatchResult = RegisterWatchResult | { status: "already" };
  * automatically when Google is connected (see the auth callback). No-ops when a
  * still-valid watch channel already exists; otherwise clears any expired channels
  * and registers a fresh one (so a periodic re-login renews the watch). Self-skips
- * when the user hasn't connected Google. Best-effort: callers swallow failures.
+ * when the user hasn't connected Google.
  */
 export async function ensureWatch(
   userId: string,
   webhookAddress: string,
 ): Promise<EnsureWatchResult> {
-  const channels = await db
-    .select({ id: calendarChannels.id, expiration: calendarChannels.expiration })
-    .from(calendarChannels)
-    .where(eq(calendarChannels.userId, userId));
+  const channels = await sql<{ id: string; expiration: Date | null }[]>`
+    select id, expiration from calendar_channels where user_id = ${userId}
+  `;
 
   const now = new Date();
   const hasActive = channels.some((c) => !c.expiration || c.expiration > now);
@@ -77,7 +71,7 @@ export async function ensureWatch(
 
   // No live channel — drop any expired rows before re-arming a fresh one.
   if (channels.length) {
-    await db.delete(calendarChannels).where(eq(calendarChannels.userId, userId));
+    await sql`delete from calendar_channels where user_id = ${userId}`;
   }
   return registerWatch(userId, webhookAddress);
 }
@@ -103,10 +97,10 @@ export async function refreshExpiringWatches(
   withinHours = 72,
 ): Promise<RefreshWatchesResult> {
   const soon = new Date(Date.now() + withinHours * 60 * 60 * 1000);
-  const expiring = await db
-    .select({ userId: calendarChannels.userId })
-    .from(calendarChannels)
-    .where(and(isNotNull(calendarChannels.expiration), lt(calendarChannels.expiration, soon)));
+  const expiring = await sql<{ userId: string }[]>`
+    select user_id from calendar_channels
+    where expiration is not null and expiration < ${soon}
+  `;
 
   // One refresh per owner even if they have several expiring channels.
   const userIds = [...new Set(expiring.map((r) => r.userId))];
@@ -116,7 +110,7 @@ export async function refreshExpiringWatches(
     userIds.map(async (userId) => {
       try {
         // Clear the user's channels (the expiring ones plus any stale rows) then re-arm.
-        await db.delete(calendarChannels).where(eq(calendarChannels.userId, userId));
+        await sql`delete from calendar_channels where user_id = ${userId}`;
         const res = await registerWatch(userId, webhookAddress);
         if (res.status === "watching") out.refreshed += 1;
         else out.skipped += 1;
@@ -132,11 +126,9 @@ export async function refreshExpiringWatches(
 
 /** Which user owns a given watch channel (from a webhook notification). */
 export async function channelOwner(channelId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ userId: calendarChannels.userId })
-    .from(calendarChannels)
-    .where(eq(calendarChannels.channelId, channelId))
-    .limit(1);
+  const [row] = await sql<{ userId: string }[]>`
+    select user_id from calendar_channels where channel_id = ${channelId} limit 1
+  `;
   return row?.userId ?? null;
 }
 
@@ -151,11 +143,9 @@ export async function verifiedChannelOwner(
   channelId: string,
   headerToken: string | null,
 ): Promise<string | null> {
-  const [row] = await db
-    .select({ userId: calendarChannels.userId, token: calendarChannels.token })
-    .from(calendarChannels)
-    .where(eq(calendarChannels.channelId, channelId))
-    .limit(1);
+  const [row] = await sql<{ userId: string; token: string | null }[]>`
+    select user_id, token from calendar_channels where channel_id = ${channelId} limit 1
+  `;
   if (!row) return null;
   if (row.token && row.token !== headerToken) return null;
   return row.userId;
@@ -168,20 +158,21 @@ export async function verifiedChannelOwner(
  * were removed. Best-effort — individual check failures are swallowed.
  */
 export async function reconcileUserCalendar(userId: string): Promise<number> {
-  const tokenEnc = await refreshTokenFor(userId);
+  const tokenEnc = await getGoogleRefreshToken(userId);
   if (!tokenEnc) return 0;
 
-  const links = await db
-    .select()
-    .from(calendarLinks)
-    .where(eq(calendarLinks.userId, userId));
+  const links = await sql<CalendarLink[]>`
+    select id, user_id, chore_id, provider, external_event_id, last_synced_at
+    from calendar_links
+    where user_id = ${userId}
+  `;
 
   let removed = 0;
   for (const link of links) {
     try {
       const state = await getEventStatus(tokenEnc, link.externalEventId);
       if (state === "missing") {
-        await db.delete(calendarLinks).where(eq(calendarLinks.id, link.id));
+        await sql`delete from calendar_links where id = ${link.id}`;
         removed += 1;
       }
     } catch (err) {

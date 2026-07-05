@@ -7,26 +7,25 @@ const channelIds: string[] = [];
 
 describe.skipIf(!hasDb)("webhook channel-token verification", () => {
   afterAll(async () => {
-    const { db, profiles, calendarChannels } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (channelIds.length)
-      await db.delete(calendarChannels).where(inArray(calendarChannels.channelId, channelIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (channelIds.length) await sql`delete from calendar_channels where channel_id in ${sql(channelIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("only resolves the owner when the channel token matches", async () => {
-    const { db, profiles, calendarChannels } = await import("@/db");
+    const { sql } = await import("@/db");
     const { verifiedChannelOwner } = await import("@/lib/calendar-twoway");
 
     const uid = randomUUID();
     profileIds.push(uid);
-    await db.insert(profiles).values({ id: uid, email: `wt-${uid}@test.dev`, name: "Watcher" });
+    await sql`insert into profiles (id, email, name) values (${uid}, ${`wt-${uid}@test.dev`}, ${"Watcher"})`;
 
     const channelId = randomUUID();
     channelIds.push(channelId);
-    await db
-      .insert(calendarChannels)
-      .values({ userId: uid, channelId, token: "secret-token", resourceId: "res-1" });
+    await sql`
+      insert into calendar_channels (user_id, channel_id, token, resource_id)
+      values (${uid}, ${channelId}, ${"secret-token"}, ${"res-1"})
+    `;
 
     // Correct token → owner; wrong/absent token → null (forged notification).
     expect(await verifiedChannelOwner(channelId, "secret-token")).toBe(uid);
@@ -36,17 +35,17 @@ describe.skipIf(!hasDb)("webhook channel-token verification", () => {
   });
 
   it("accepts a legacy channel that has no stored token", async () => {
-    const { db, profiles, calendarChannels } = await import("@/db");
+    const { sql } = await import("@/db");
     const { verifiedChannelOwner } = await import("@/lib/calendar-twoway");
 
     const uid = randomUUID();
     profileIds.push(uid);
-    await db.insert(profiles).values({ id: uid, email: `wt2-${uid}@test.dev`, name: "Legacy" });
+    await sql`insert into profiles (id, email, name) values (${uid}, ${`wt2-${uid}@test.dev`}, ${"Legacy"})`;
 
     const channelId = randomUUID();
     channelIds.push(channelId);
     // No token column value → legacy row registered before the token existed.
-    await db.insert(calendarChannels).values({ userId: uid, channelId, resourceId: "res-2" });
+    await sql`insert into calendar_channels (user_id, channel_id, resource_id) values (${uid}, ${channelId}, ${"res-2"})`;
 
     expect(await verifiedChannelOwner(channelId, null)).toBe(uid);
   });

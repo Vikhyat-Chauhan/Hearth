@@ -1,12 +1,12 @@
 // POST /api/households — create a household; the caller becomes its admin.
 // DELETE /api/households — the admin deletes the whole household (cascades).
-import { eq } from "drizzle-orm";
-import { db, households, memberships, chores } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { householdCreateSchema, householdDeleteSchema, parseBody } from "@/lib/validation";
-import { generateInviteCode, isAdmin, ACTIVE_HOUSEHOLD_COOKIE } from "@/lib/household";
+import { generateInviteCode, isAdmin, setActiveHouseholdCookie, clearActiveHouseholdCookie } from "@/lib/household";
 import { unsyncChore } from "@/lib/chore-sync";
 import { ok, badRequest, unauthorized, forbidden, withErrorHandling } from "@/lib/api";
+import type { Household } from "@/lib/types";
 
 export const POST = withErrorHandling(async (req: Request) => {
   const user = await getUser();
@@ -18,36 +18,29 @@ export const POST = withErrorHandling(async (req: Request) => {
   // Generate an invite code that isn't already taken (retry a few times).
   let inviteCode = generateInviteCode();
   for (let i = 0; i < 5; i++) {
-    const clash = await db
-      .select({ id: households.id })
-      .from(households)
-      .where(eq(households.inviteCode, inviteCode))
-      .limit(1);
+    const clash = await sql<{ id: string }[]>`
+      select id from households where invite_code = ${inviteCode} limit 1
+    `;
     if (clash.length === 0) break;
     inviteCode = generateInviteCode();
   }
 
-  const household = await db.transaction(async (tx) => {
-    const [created] = await tx
-      .insert(households)
-      .values({ name: result.data.name, adminUserId: user.id, inviteCode })
-      .returning();
-    await tx.insert(memberships).values({
-      householdId: created.id,
-      userId: user.id,
-      role: "admin",
-    });
+  const household = await sql.begin(async (tx) => {
+    const [created] = await tx<Household[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${result.data.name}, ${user.id}, ${inviteCode})
+      returning *
+    `;
+    await tx`
+      insert into memberships (household_id, user_id, role)
+      values (${created.id}, ${user.id}, 'admin')
+    `;
     return created;
   });
 
   // Make the newly created household the active one.
   const res = ok(household, 201);
-  res.cookies.set(ACTIVE_HOUSEHOLD_COOKIE, household.id, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+  setActiveHouseholdCookie(res, household.id);
   return res;
 });
 
@@ -68,24 +61,18 @@ export const DELETE = withErrorHandling(async (req: Request) => {
   // announcements/shopping/bills/expenses/splits/settlements via DB foreign keys
   // (onDelete: "cascade"), but Google Calendar events are external, so unsync
   // them explicitly here.
-  const householdChores = await db
-    .select({ id: chores.id })
-    .from(chores)
-    .where(eq(chores.householdId, householdId));
+  const householdChores = await sql<{ id: string }[]>`
+    select id from chores where household_id = ${householdId}
+  `;
   for (const c of householdChores) {
     await unsyncChore(c.id); // all assignees' events + CalendarLinks
   }
 
-  await db.delete(households).where(eq(households.id, householdId));
+  await sql`delete from households where id = ${householdId}`;
 
   // The deleted household can't stay "active"; clear so the next request falls
   // back to the user's most-recent remaining membership (or the empty state).
   const res = ok({ householdId, deleted: true });
-  res.cookies.set(ACTIVE_HOUSEHOLD_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  clearActiveHouseholdCookie(res);
   return res;
 });

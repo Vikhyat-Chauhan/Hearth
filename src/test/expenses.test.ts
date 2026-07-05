@@ -47,44 +47,66 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("expense balances", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("computes zero-sum balances from an expense and a settlement", async () => {
-    const { db, profiles, households, memberships, expenses, expenseSplits, settlements } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { computeBalances } = await import("@/lib/expenses");
 
     const a = randomUUID();
     const b = randomUUID();
     profileIds.push(a, b);
-    await db.insert(profiles).values([
-      { id: a, email: `ea-${a}@test.dev`, name: "Ana" },
-      { id: b, email: `eb-${b}@test.dev`, name: "Ben" },
-    ]);
+    await sql`
+      insert into profiles ${sql(
+        [
+          { id: a, email: `ea-${a}@test.dev`, name: "Ana" },
+          { id: b, email: `eb-${b}@test.dev`, name: "Ben" },
+        ],
+        "id",
+        "email",
+        "name",
+      )}
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Split House", adminUserId: a, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Split House"}, ${a}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: a, role: "admin" },
-      { householdId: hh.id, userId: b, role: "member" },
-    ]);
+    await sql`
+      insert into memberships ${sql(
+        [
+          { householdId: hh.id, userId: a, role: "admin" },
+          { householdId: hh.id, userId: b, role: "member" },
+        ],
+        "householdId",
+        "userId",
+        "role",
+      )}
+    `;
 
     // Ana pays $10, split evenly → Ben owes Ana $5.
-    const [exp] = await db
-      .insert(expenses)
-      .values({ householdId: hh.id, description: "Dinner", amountCents: 1000, paidBy: a, createdBy: a })
-      .returning();
-    await db.insert(expenseSplits).values([
-      { expenseId: exp.id, userId: a, shareCents: 500 },
-      { expenseId: exp.id, userId: b, shareCents: 500 },
-    ]);
+    const [exp] = await sql<{ id: string }[]>`
+      insert into expenses (household_id, description, amount_cents, paid_by, created_by)
+      values (${hh.id}, ${"Dinner"}, ${1000}, ${a}, ${a})
+      returning id
+    `;
+    await sql`
+      insert into expense_splits ${sql(
+        [
+          { expenseId: exp.id, userId: a, shareCents: 500 },
+          { expenseId: exp.id, userId: b, shareCents: 500 },
+        ],
+        "expenseId",
+        "userId",
+        "shareCents",
+      )}
+    `;
 
     let balances = await computeBalances(hh.id);
     const netA = balances.find((x) => x.userId === a)!.netCents;
@@ -94,7 +116,7 @@ describe.skipIf(!hasDb)("expense balances", () => {
     expect(netA + netB).toBe(0); // zero-sum
 
     // Ben pays Ana $5 → all settled.
-    await db.insert(settlements).values({ householdId: hh.id, fromUserId: b, toUserId: a, amountCents: 500, createdBy: b });
+    await sql`insert into settlements (household_id, from_user_id, to_user_id, amount_cents, created_by) values (${hh.id}, ${b}, ${a}, ${500}, ${b})`;
     balances = await computeBalances(hh.id);
     expect(balances.find((x) => x.userId === a)!.netCents).toBe(0);
     expect(balances.find((x) => x.userId === b)!.netCents).toBe(0);

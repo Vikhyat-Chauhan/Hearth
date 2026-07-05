@@ -18,15 +18,13 @@ function reqWith(body: unknown) {
 
 describe.skipIf(!hasDb)("admin removes a member", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("enforces admin/self guards and cascades the member's assignments", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } = await import("@/db");
-    const { eq, and } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { DELETE } = await import("@/app/api/households/members/route");
     const { generateInviteCode } = await import("@/lib/household");
@@ -35,30 +33,38 @@ describe.skipIf(!hasDb)("admin removes a member", () => {
     const m1 = randomUUID();
     const m2 = randomUUID();
     profileIds.push(admin, m1, m2);
-    await db.insert(profiles).values([
-      { id: admin, email: `a-${admin}@t.dev`, name: "A" },
-      { id: m1, email: `m1-${m1}@t.dev`, name: "M1" },
-      { id: m2, email: `m2-${m2}@t.dev`, name: "M2" },
-    ]);
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Remove House", adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    await sql`
+      insert into profiles (id, email, name) values
+      (${admin}, ${`a-${admin}@t.dev`}, ${"A"}),
+      (${m1}, ${`m1-${m1}@t.dev`}, ${"M1"}),
+      (${m2}, ${`m2-${m2}@t.dev`}, ${"M2"})
+    `;
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Remove House"}, ${admin}, ${generateInviteCode()})
+      returning *
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: admin, role: "admin" },
-      { householdId: hh.id, userId: m1, role: "member" },
-      { householdId: hh.id, userId: m2, role: "member" },
-    ]);
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Mop", rrule: "FREQ=WEEKLY;BYDAY=FR", createdBy: admin })
-      .returning();
-    await db.insert(choreAssignments).values([
-      { choreId: chore.id, userId: m1 },
-      { choreId: chore.id, userId: m2 },
-    ]);
-    await db.insert(choreLogs).values({ choreId: chore.id, userId: m1, occurrenceDate: "2026-06-05" });
+    await sql`
+      insert into memberships (household_id, user_id, role) values
+      (${hh.id}, ${admin}, ${"admin"}),
+      (${hh.id}, ${m1}, ${"member"}),
+      (${hh.id}, ${m2}, ${"member"})
+    `;
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Mop"}, ${"FREQ=WEEKLY;BYDAY=FR"}, ${admin})
+      returning *
+    `;
+    await sql`
+      insert into chore_assignments (chore_id, user_id) values
+      (${chore.id}, ${m1}),
+      (${chore.id}, ${m2})
+    `;
+    await sql`
+      insert into chore_logs (chore_id, user_id, occurrence_date)
+      values (${chore.id}, ${m1}, ${"2026-06-05"})
+    `;
 
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
 
@@ -74,14 +80,15 @@ describe.skipIf(!hasDb)("admin removes a member", () => {
     const res = await DELETE(reqWith({ householdId: hh.id, userId: m1 }));
     expect(res.status).toBe(200);
 
-    const assignments = await db.select().from(choreAssignments).where(eq(choreAssignments.choreId, chore.id));
+    const assignments = await sql<{ userId: string }[]>`
+      select * from chore_assignments where chore_id = ${chore.id}
+    `;
     expect(assignments.map((a) => a.userId)).toEqual([m2]);
-    const m1Membership = await db
-      .select()
-      .from(memberships)
-      .where(and(eq(memberships.householdId, hh.id), eq(memberships.userId, m1)));
+    const m1Membership = await sql`
+      select * from memberships where household_id = ${hh.id} and user_id = ${m1}
+    `;
     expect(m1Membership).toHaveLength(0);
     // Completion history is preserved.
-    expect(await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id))).toHaveLength(1);
+    expect(await sql`select * from chore_logs where chore_id = ${chore.id}`).toHaveLength(1);
   });
 });

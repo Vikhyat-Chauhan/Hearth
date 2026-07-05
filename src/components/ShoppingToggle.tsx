@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useToast } from "@/components/ui/Toast";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function ShoppingToggle({
   itemId,
@@ -12,33 +12,22 @@ export default function ShoppingToggle({
   checked: boolean;
 }) {
   const router = useRouter();
-  const { toast } = useToast();
+  const { run, busy } = useAsyncAction("Couldn't update the item");
   const [isChecked, setIsChecked] = useState(checked);
-  const [busy, setBusy] = useState(false);
 
   async function toggle() {
     if (busy) return;
     const next = !isChecked;
-    setBusy(true);
     setIsChecked(next); // optimistic
-    try {
-      const res = await fetch(`/api/shopping/${itemId}`, {
+    const ok = await run(() =>
+      fetch(`/api/shopping/${itemId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ checked: next }),
-      });
-      if (!res.ok) {
-        setIsChecked(!next); // revert
-        toast("Couldn't update the item", "error");
-        return;
-      }
-      router.refresh();
-    } catch {
-      setIsChecked(!next);
-      toast("Couldn't update the item", "error");
-    } finally {
-      setBusy(false);
-    }
+      }),
+    );
+    if (ok) router.refresh();
+    else setIsChecked(!next); // revert
   }
 
   return (

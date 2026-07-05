@@ -3,8 +3,7 @@
 // choice into the `hearth-theme` cookie so the server renders the right theme on the
 // next load with no flash.
 import { cookies } from "next/headers";
-import { eq } from "drizzle-orm";
-import { db, profiles } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { themePrefSchema, parseBody } from "@/lib/validation";
 import { THEME_COOKIE, THEME_COOKIE_MAX_AGE } from "@/lib/theme";
@@ -19,11 +18,10 @@ export const PATCH = withErrorHandling(async (req: Request) => {
 
   const { theme } = result.data;
 
-  const [updated] = await db
-    .update(profiles)
-    .set({ theme })
-    .where(eq(profiles.id, user.id))
-    .returning({ theme: profiles.theme });
+  const [updated] = await sql<{ theme: string }[]>`
+    update profiles set theme = ${theme} where id = ${user.id}
+    returning theme
+  `;
 
   // Mirror into the cookie so the server renders the right theme next load.
   // Best-effort: outside a request scope (e.g. unit tests) this is a no-op and

@@ -1,12 +1,12 @@
 // POST /api/expenses — record a shared expense and its per-member split.
 // Any member may add. The payer and every split member must belong to the
 // household; split shares must sum to the total (enforced in validation).
-import { and, eq, inArray } from "drizzle-orm";
-import { db, expenses, expenseSplits, memberships } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { expenseCreateSchema, parseBody } from "@/lib/validation";
-import { isMember } from "@/lib/household";
+import { isMember, membersOf } from "@/lib/household";
 import { ok, badRequest, unauthorized, forbidden, withErrorHandling } from "@/lib/api";
+import type { Expense } from "@/lib/types";
 
 export const POST = withErrorHandling(async (req: Request) => {
   const user = await getUser();
@@ -22,23 +22,25 @@ export const POST = withErrorHandling(async (req: Request) => {
 
   // Everyone referenced (payer + split members) must be in this household.
   const referenced = Array.from(new Set([paidBy, ...splits.map((s) => s.userId)]));
-  const members = await db
-    .select({ userId: memberships.userId })
-    .from(memberships)
-    .where(and(eq(memberships.householdId, householdId), inArray(memberships.userId, referenced)));
-  const memberIds = new Set(members.map((m) => m.userId));
+  const memberIds = await membersOf(householdId, referenced);
   if (referenced.some((id) => !memberIds.has(id))) {
     return badRequest("The payer and everyone in the split must be household members");
   }
 
-  const expense = await db.transaction(async (tx) => {
-    const [created] = await tx
-      .insert(expenses)
-      .values({ householdId, description, amountCents, paidBy, createdBy: user.id })
-      .returning();
-    await tx.insert(expenseSplits).values(
-      splits.map((s) => ({ expenseId: created.id, userId: s.userId, shareCents: s.shareCents })),
-    );
+  const expense = await sql.begin(async (tx) => {
+    const [created] = await tx<Expense[]>`
+      insert into expenses (household_id, description, amount_cents, paid_by, created_by)
+      values (${householdId}, ${description}, ${amountCents}, ${paidBy}, ${user.id})
+      returning *
+    `;
+    await tx`
+      insert into expense_splits ${tx(
+        splits.map((s) => ({ expenseId: created.id, userId: s.userId, shareCents: s.shareCents })),
+        "expenseId",
+        "userId",
+        "shareCents",
+      )}
+    `;
     return created;
   });
 

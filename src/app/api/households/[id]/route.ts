@@ -1,13 +1,12 @@
 // PATCH /api/households/[id] — admin renames the household.
-import { eq } from "drizzle-orm";
-import { db, households } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { householdCreateSchema, parseBody } from "@/lib/validation";
 import { isAdmin } from "@/lib/household";
-import { ok, badRequest, unauthorized, forbidden, notFound, withErrorHandling } from "@/lib/api";
+import { ok, badRequest, unauthorized, forbidden, notFound, withErrorHandling, idFromUrl } from "@/lib/api";
 
 async function loadHousehold(id: string) {
-  const [row] = await db.select().from(households).where(eq(households.id, id)).limit(1);
+  const [row] = await sql`select * from households where id = ${id} limit 1`;
   return row ?? null;
 }
 
@@ -15,7 +14,7 @@ export const PATCH = withErrorHandling(async (req: Request) => {
   const user = await getUser();
   if (!user) return unauthorized();
 
-  const id = req.url.split("/").pop()!.split("?")[0];
+  const id = idFromUrl(req);
   const household = await loadHousehold(id);
   if (!household) return notFound("Household not found");
   if (!(await isAdmin(user.id, id))) {
@@ -25,11 +24,9 @@ export const PATCH = withErrorHandling(async (req: Request) => {
   const result = parseBody(householdCreateSchema, await req.json());
   if (!result.success) return badRequest(result.error, result.issues);
 
-  const [updated] = await db
-    .update(households)
-    .set({ name: result.data.name })
-    .where(eq(households.id, id))
-    .returning();
+  const [updated] = await sql`
+    update households set name = ${result.data.name} where id = ${id} returning *
+  `;
 
   return ok(updated);
 });

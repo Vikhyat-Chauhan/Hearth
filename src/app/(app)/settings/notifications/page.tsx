@@ -1,8 +1,7 @@
 // Email-notification preferences (opt-out). Reads the user's current flags and
 // renders the toggle controls. Mirrors settings/calendar/page.tsx.
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db, profiles } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import NotificationPrefs from "@/components/NotificationPrefs";
 import PageHeader from "@/components/ui/PageHeader";
@@ -11,14 +10,9 @@ export default async function NotificationsSettingsPage() {
   const user = await getUser();
   if (!user) redirect("/");
 
-  const [profile] = await db
-    .select({
-      notifyAnnouncements: profiles.notifyAnnouncements,
-      notifyChores: profiles.notifyChores,
-    })
-    .from(profiles)
-    .where(eq(profiles.id, user.id))
-    .limit(1);
+  const [profile] = await sql<
+    { notifyAnnouncements: boolean; notifyChores: boolean }[]
+  >`select notify_announcements, notify_chores from profiles where id = ${user.id} limit 1`;
 
   // Default to opted-in if the profile row is somehow missing the flags.
   const initial = {

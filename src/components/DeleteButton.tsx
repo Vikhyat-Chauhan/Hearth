@@ -1,9 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 /** Generic DELETE-an-entity button. Reused by announcements, shopping, bills. */
 export default function DeleteButton({
@@ -18,10 +17,8 @@ export default function DeleteButton({
   className?: string;
 }) {
   const router = useRouter();
-  const { toast } = useToast();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const { run, busy, error } = useAsyncAction("Couldn't delete that");
 
   async function onClick() {
     if (busy) return;
@@ -31,22 +28,8 @@ export default function DeleteButton({
     ) {
       return;
     }
-    setBusy(true);
-    setError(false);
-    try {
-      const res = await fetch(endpoint, { method: "DELETE" });
-      if (!res.ok) {
-        setError(true);
-        toast("Couldn't delete that", "error");
-        return;
-      }
-      router.refresh();
-    } catch {
-      setError(true);
-      toast("Couldn't delete that", "error");
-    } finally {
-      setBusy(false);
-    }
+    const ok = await run(() => fetch(endpoint, { method: "DELETE" }));
+    if (ok) router.refresh();
   }
 
   return (

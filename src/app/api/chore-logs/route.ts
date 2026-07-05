@@ -2,8 +2,7 @@
 // DELETE /api/chore-logs — mark a previously-done occurrence undone.
 // Any assignee can mark or unmark; unique per (chore, occurrence_date) so a second
 // mark / a repeat unmark is idempotent, not an error.
-import { and, eq } from "drizzle-orm";
-import { db, choreLogs } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { choreLogCreateSchema, parseBody } from "@/lib/validation";
 import { isFutureOccurrence } from "@/lib/recurrence";
@@ -32,11 +31,12 @@ export const POST = withErrorHandling(async (req: Request) => {
 
   // Idempotent: unique (chore_id, occurrence_date). If already marked by anyone,
   // the insert no-ops and returns no row — so a repeat mark skips the calendar work.
-  const inserted = await db
-    .insert(choreLogs)
-    .values({ choreId, userId: user.id, occurrenceDate })
-    .onConflictDoNothing()
-    .returning({ id: choreLogs.id });
+  const inserted = await sql<{ id: string }[]>`
+    insert into chore_logs (chore_id, user_id, occurrence_date)
+    values (${choreId}, ${user.id}, ${occurrenceDate})
+    on conflict (chore_id, occurrence_date) do nothing
+    returning id
+  `;
 
   if (inserted.length > 0) {
     // First time this occurrence is cleared: drop that instance from every
@@ -65,10 +65,11 @@ export const DELETE = withErrorHandling(async (req: Request) => {
 
   // Idempotent: if no row matches (already undone), the delete returns nothing and
   // we skip the calendar work, mirroring POST's onConflictDoNothing.
-  const deleted = await db
-    .delete(choreLogs)
-    .where(and(eq(choreLogs.choreId, choreId), eq(choreLogs.occurrenceDate, occurrenceDate)))
-    .returning({ id: choreLogs.id });
+  const deleted = await sql<{ id: string }[]>`
+    delete from chore_logs
+    where chore_id = ${choreId} and occurrence_date = ${occurrenceDate}
+    returning id
+  `;
 
   if (deleted.length > 0) {
     // Re-show that instance on every assignee's calendar. Best-effort — a Google

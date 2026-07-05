@@ -6,9 +6,8 @@ import { getUser } from "@/lib/supabase/server";
 import { getHouseholdContext, listMembers } from "@/lib/household";
 import { listExpenses, computeBalances } from "@/lib/expenses";
 import { formatCents } from "@/lib/utils";
-import { EmptyState } from "@/components/states";
+import { EmptyState, NoHouseholdEmptyState } from "@/components/states";
 import PageHeader from "@/components/ui/PageHeader";
-import LinkButton from "@/components/ui/LinkButton";
 import ExpenseForm from "@/components/ExpenseForm";
 import SettlementForm from "@/components/SettlementForm";
 import DeleteButton from "@/components/DeleteButton";
@@ -20,14 +19,7 @@ export default async function ExpensesPage() {
   const ctx = await getHouseholdContext(user.id);
   if (!ctx) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-12">
-        <EmptyState
-          title="No household yet"
-          description="Create or join a household to split expenses."
-          icon="💸"
-          action={<LinkButton href="/household">Go to household</LinkButton>}
-        />
-      </main>
+      <NoHouseholdEmptyState description="Create or join a household to split expenses." icon="💸" />
     );
   }
 

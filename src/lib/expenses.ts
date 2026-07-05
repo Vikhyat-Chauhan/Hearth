@@ -2,8 +2,7 @@
 // and split into per-member shares (cents). Settlements are direct payments that
 // reduce balances. All money is integer cents; balances are zero-sum.
 
-import { eq, desc, inArray } from "drizzle-orm";
-import { db, expenses, expenseSplits, settlements } from "@/db";
+import { sql } from "@/db";
 import { listMembers } from "@/lib/household";
 import type { MemberBalance } from "@/lib/types";
 
@@ -26,25 +25,23 @@ export interface SettlementView {
 
 /** All expenses for a household, newest first, each with its split shares. */
 export async function listExpenses(householdId: string): Promise<ExpenseView[]> {
-  const rows = await db
-    .select({
-      id: expenses.id,
-      description: expenses.description,
-      amountCents: expenses.amountCents,
-      paidBy: expenses.paidBy,
-      createdAt: expenses.createdAt,
-    })
-    .from(expenses)
-    .where(eq(expenses.householdId, householdId))
-    .orderBy(desc(expenses.createdAt));
+  const rows = await sql<
+    { id: string; description: string; amountCents: number; paidBy: string; createdAt: Date }[]
+  >`
+    select id, description, amount_cents, paid_by, created_at
+    from expenses
+    where household_id = ${householdId}
+    order by created_at desc
+  `;
 
   if (rows.length === 0) return [];
 
   const ids = rows.map((r) => r.id);
-  const splitRows = await db
-    .select({ expenseId: expenseSplits.expenseId, userId: expenseSplits.userId, shareCents: expenseSplits.shareCents })
-    .from(expenseSplits)
-    .where(inArray(expenseSplits.expenseId, ids));
+  const splitRows = await sql<{ expenseId: string; userId: string; shareCents: number }[]>`
+    select expense_id, user_id, share_cents
+    from expense_splits
+    where expense_id in ${sql(ids)}
+  `;
 
   const byExpense = new Map<string, { userId: string; shareCents: number }[]>();
   for (const s of splitRows) {
@@ -57,17 +54,12 @@ export async function listExpenses(householdId: string): Promise<ExpenseView[]> 
 
 /** Settlements for a household, newest first. */
 export async function listSettlements(householdId: string): Promise<SettlementView[]> {
-  return db
-    .select({
-      id: settlements.id,
-      fromUserId: settlements.fromUserId,
-      toUserId: settlements.toUserId,
-      amountCents: settlements.amountCents,
-      createdAt: settlements.createdAt,
-    })
-    .from(settlements)
-    .where(eq(settlements.householdId, householdId))
-    .orderBy(desc(settlements.createdAt));
+  return sql<{ id: string; fromUserId: string; toUserId: string; amountCents: number; createdAt: Date }[]>`
+    select id, from_user_id, to_user_id, amount_cents, created_at
+    from settlements
+    where household_id = ${householdId}
+    order by created_at desc
+  `;
 }
 
 /**

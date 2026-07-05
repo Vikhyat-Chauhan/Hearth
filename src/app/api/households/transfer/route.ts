@@ -2,11 +2,10 @@
 // member and leaves in one step. The chosen member becomes the new admin; the
 // outgoing admin's assignments + calendar events are cleaned up and their
 // membership removed (same cleanup as leaving).
-import { eq, and } from "drizzle-orm";
-import { db, households, memberships } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { householdTransferSchema, parseBody } from "@/lib/validation";
-import { isAdmin, isMember, purgeMemberFromHousehold, ACTIVE_HOUSEHOLD_COOKIE } from "@/lib/household";
+import { isAdmin, isMember, purgeMemberFromHousehold, clearActiveHouseholdCookie } from "@/lib/household";
 import { ok, badRequest, unauthorized, forbidden, withErrorHandling } from "@/lib/api";
 
 export const POST = withErrorHandling(async (req: Request) => {
@@ -28,20 +27,17 @@ export const POST = withErrorHandling(async (req: Request) => {
   }
 
   // Promote the successor, then the outgoing admin leaves.
-  await db
-    .update(memberships)
-    .set({ role: "admin" })
-    .where(and(eq(memberships.householdId, householdId), eq(memberships.userId, newAdminUserId)));
-  await db.update(households).set({ adminUserId: newAdminUserId }).where(eq(households.id, householdId));
+  await sql`
+    update memberships set role = 'admin'
+    where household_id = ${householdId} and user_id = ${newAdminUserId}
+  `;
+  await sql`
+    update households set admin_user_id = ${newAdminUserId} where id = ${householdId}
+  `;
 
   await purgeMemberFromHousehold(user.id, householdId);
 
   const res = ok({ householdId, newAdminUserId, transferred: true });
-  res.cookies.set(ACTIVE_HOUSEHOLD_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  clearActiveHouseholdCookie(res);
   return res;
 });

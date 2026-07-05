@@ -1,8 +1,7 @@
 // Announcements read model (server-only): the message board for a household,
 // newest first, with each author's display name/email joined in.
 
-import { eq, desc } from "drizzle-orm";
-import { db, announcements, profiles } from "@/db";
+import { sql } from "@/db";
 
 export interface AnnouncementView {
   id: string;
@@ -18,20 +17,20 @@ export interface AnnouncementView {
  * Anonymous posts keep authorId (for the author's own delete right) but their
  * name/email are stripped so identity can't leak through this view. */
 export async function listAnnouncements(householdId: string): Promise<AnnouncementView[]> {
-  const rows = await db
-    .select({
-      id: announcements.id,
-      authorId: announcements.authorId,
-      authorName: profiles.name,
-      authorEmail: profiles.email,
-      isAnonymous: announcements.isAnonymous,
-      body: announcements.body,
-      createdAt: announcements.createdAt,
-    })
-    .from(announcements)
-    .innerJoin(profiles, eq(announcements.authorId, profiles.id))
-    .where(eq(announcements.householdId, householdId))
-    .orderBy(desc(announcements.createdAt));
+  const rows = await sql<AnnouncementView[]>`
+    select
+      a.id,
+      a.author_id,
+      p.name as author_name,
+      p.email as author_email,
+      a.is_anonymous,
+      a.body,
+      a.created_at
+    from announcements a
+    inner join profiles p on a.author_id = p.id
+    where a.household_id = ${householdId}
+    order by a.created_at desc
+  `;
   return rows.map((r) =>
     r.isAnonymous ? { ...r, authorName: null, authorEmail: "" } : r,
   );

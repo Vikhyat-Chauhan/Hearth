@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function RemoveMemberButton({
   householdId,
@@ -17,8 +17,7 @@ export default function RemoveMemberButton({
   const router = useRouter();
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const { run, busy, error } = useAsyncAction(`Couldn't remove ${name}`);
 
   async function remove() {
     if (busy) return;
@@ -29,26 +28,16 @@ export default function RemoveMemberButton({
       destructive: true,
     });
     if (!confirmed) return;
-    setBusy(true);
-    setError(false);
-    try {
-      const res = await fetch("/api/households/members", {
+    const ok = await run(() =>
+      fetch("/api/households/members", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ householdId, userId }),
-      });
-      if (!res.ok) {
-        setError(true);
-        toast(`Couldn't remove ${name}`, "error");
-        return;
-      }
+      }),
+    );
+    if (ok) {
       toast(`${name} removed`);
       router.refresh();
-    } catch {
-      setError(true);
-      toast(`Couldn't remove ${name}`, "error");
-    } finally {
-      setBusy(false);
     }
   }
 
