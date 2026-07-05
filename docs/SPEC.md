@@ -209,7 +209,7 @@ ACCEPTANCE CRITERIA:
 | Concern    | Choice |
 |------------|--------|
 | Framework  | Next.js (App Router, TypeScript) |
-| Database   | Supabase (Postgres) + Drizzle ORM |
+| Database   | Supabase (Postgres) — raw SQL via `postgres` (postgres-js) |
 | Auth       | Google OAuth via Supabase Auth ("Sign in with Google" + Google Calendar scope) |
 
 **External services to provision:** a Google Cloud OAuth app with the Google Calendar API enabled and the calendar scope on the consent screen; the Google client ID/secret configured as the Supabase Auth Google provider. A small reconcile/retry cron (later) repairs failed/backfilled event writes.

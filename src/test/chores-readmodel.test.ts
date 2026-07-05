@@ -8,54 +8,53 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("my chores read model: co-assignees + schedule anchor", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("names co-assignees (with isSelf) and anchors occurrences on schedule_from", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments } = await import("@/db");
+    const { sql } = await import("@/db");
     const { getMyChores } = await import("@/lib/chores");
     const { generateInviteCode } = await import("@/lib/household");
 
     const admin = randomUUID();
     const mate = randomUUID();
     profileIds.push(admin, mate);
-    await db.insert(profiles).values([
-      { id: admin, email: `a-${admin}@t.dev`, name: "Ada" },
-      { id: mate, email: `b-${mate}@t.dev`, name: "Ben" },
-    ]);
+    await sql`
+      insert into profiles (id, email, name)
+      values
+        (${admin}, ${`a-${admin}@t.dev`}, ${"Ada"}),
+        (${mate}, ${`b-${mate}@t.dev`}, ${"Ben"})
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Read House", adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Read House"}, ${admin}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: admin, role: "admin" },
-      { householdId: hh.id, userId: mate, role: "member" },
-    ]);
+    await sql`
+      insert into memberships (household_id, user_id, role)
+      values
+        (${hh.id}, ${admin}, ${"admin"}),
+        (${hh.id}, ${mate}, ${"member"})
+    `;
 
     // Anchor a few weeks back (as a real create/edit would) so upcoming Mondays
     // fall inside the occurrence horizon; weekly-on-Monday → all occurrences Mondays.
     const back = new Date();
     back.setUTCDate(back.getUTCDate() - 28);
     const scheduleFrom = back.toISOString().slice(0, 10);
-    const [chore] = await db
-      .insert(chores)
-      .values({
-        householdId: hh.id,
-        title: "Trash",
-        rrule: "FREQ=WEEKLY;BYDAY=MO",
-        scheduleFrom,
-        createdBy: admin,
-      })
-      .returning();
-    await db.insert(choreAssignments).values([
-      { choreId: chore.id, userId: admin },
-      { choreId: chore.id, userId: mate },
-    ]);
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Trash"}, ${"FREQ=WEEKLY;BYDAY=MO"}, ${scheduleFrom}, ${admin})
+      returning id
+    `;
+    await sql`
+      insert into chore_assignments (chore_id, user_id)
+      values (${chore.id}, ${admin}), (${chore.id}, ${mate})
+    `;
 
     const mine = await getMyChores(admin);
     const row = mine.find((c) => c.id === chore.id);
@@ -79,54 +78,62 @@ describe.skipIf(!hasDb)("my chores read model: co-assignees + schedule anchor", 
 
 describe.skipIf(!hasDb)("all-household chores read model", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("returns every active chore in the household (incl. ones not assigned to the viewer); excludes inactive and other-household chores", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments } = await import("@/db");
+    const { sql } = await import("@/db");
     const { getHouseholdChores } = await import("@/lib/chores");
     const { generateInviteCode } = await import("@/lib/household");
 
     const member = randomUUID(); // the viewer — assigned to nothing
     const mate = randomUUID();
     profileIds.push(member, mate);
-    await db.insert(profiles).values([
-      { id: member, email: `m-${member}@t.dev`, name: "Mia" },
-      { id: mate, email: `n-${mate}@t.dev`, name: "Noah" },
-    ]);
+    await sql`
+      insert into profiles (id, email, name)
+      values
+        (${member}, ${`m-${member}@t.dev`}, ${"Mia"}),
+        (${mate}, ${`n-${mate}@t.dev`}, ${"Noah"})
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "All House", adminUserId: mate, inviteCode: generateInviteCode() })
-      .returning();
-    const [other] = await db
-      .insert(households)
-      .values({ name: "Other House", adminUserId: mate, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"All House"}, ${mate}, ${generateInviteCode()})
+      returning id
+    `;
+    const [other] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Other House"}, ${mate}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id, other.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: member, role: "member" },
-      { householdId: hh.id, userId: mate, role: "admin" },
-    ]);
+    await sql`
+      insert into memberships (household_id, user_id, role)
+      values
+        (${hh.id}, ${member}, ${"member"}),
+        (${hh.id}, ${mate}, ${"admin"})
+    `;
 
     // A chore assigned to mate only (NOT the viewer); an inactive chore; and a
     // chore in another household the viewer doesn't belong to.
-    const [assigned] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Dishes", rrule: "FREQ=DAILY", createdBy: mate })
-      .returning();
-    await db.insert(choreAssignments).values({ choreId: assigned.id, userId: mate });
-    const [inactive] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Old", rrule: "FREQ=DAILY", active: false, createdBy: mate })
-      .returning();
-    const [foreign] = await db
-      .insert(chores)
-      .values({ householdId: other.id, title: "Not mine", rrule: "FREQ=DAILY", createdBy: mate })
-      .returning();
+    const [assigned] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Dishes"}, ${"FREQ=DAILY"}, ${mate})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${assigned.id}, ${mate})`;
+    const [inactive] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, active, created_by)
+      values (${hh.id}, ${"Old"}, ${"FREQ=DAILY"}, ${false}, ${mate})
+      returning id
+    `;
+    const [foreign] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${other.id}, ${"Not mine"}, ${"FREQ=DAILY"}, ${mate})
+      returning id
+    `;
 
     const all = await getHouseholdChores(member);
     const ids = all.map((c) => c.id);
@@ -147,28 +154,27 @@ describe.skipIf(!hasDb)("all-household chores read model", () => {
 
 describe.skipIf(!hasDb)("chore history read model: 14-day window by occurrence date", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("expands past occurrences as done/overdue, attributes completions, and excludes ones older than 14 days", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } =
-      await import("@/db");
+    const { sql } = await import("@/db");
     const { getChoreHistory } = await import("@/lib/chores");
     const { generateInviteCode } = await import("@/lib/household");
 
     const admin = randomUUID();
     profileIds.push(admin);
-    await db.insert(profiles).values([{ id: admin, email: `h-${admin}@t.dev`, name: "Hana" }]);
+    await sql`insert into profiles (id, email, name) values (${admin}, ${`h-${admin}@t.dev`}, ${"Hana"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "History House", adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"History House"}, ${admin}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([{ householdId: hh.id, userId: admin, role: "admin" }]);
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${admin}, ${"admin"})`;
 
     const iso = (daysAgo: number) => {
       const d = new Date();
@@ -178,24 +184,21 @@ describe.skipIf(!hasDb)("chore history read model: 14-day window by occurrence d
 
     // Anchor 25 days back so daily occurrences span the whole 14-day window
     // (and a few days beyond it, to exercise the cutoff).
-    const [chore] = await db
-      .insert(chores)
-      .values({
-        householdId: hh.id,
-        title: "Recycling",
-        rrule: "FREQ=DAILY",
-        scheduleFrom: iso(25),
-        createdBy: admin,
-      })
-      .returning();
-    await db.insert(choreAssignments).values([{ choreId: chore.id, userId: admin }]);
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Recycling"}, ${"FREQ=DAILY"}, ${iso(25)}, ${admin})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${admin})`;
 
     const recent = iso(3); // inside the 14-day window
     const old = iso(20); // a real occurrence, but outside the window
-    await db.insert(choreLogs).values([
-      { choreId: chore.id, userId: admin, occurrenceDate: recent },
-      { choreId: chore.id, userId: admin, occurrenceDate: old },
-    ]);
+    await sql`
+      insert into chore_logs (chore_id, user_id, occurrence_date)
+      values
+        (${chore.id}, ${admin}, ${recent}),
+        (${chore.id}, ${admin}, ${old})
+    `;
 
     const mine = await getChoreHistory(admin);
     const ours = mine.filter((h) => h.choreId === chore.id);
@@ -224,20 +227,21 @@ describe.skipIf(!hasDb)("chore history read model: 14-day window by occurrence d
   });
 
   it("treats the passed `today` as the boundary: today is not overdue, the day before is", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments } = await import("@/db");
+    const { sql } = await import("@/db");
     const { getChoreHistory } = await import("@/lib/chores");
     const { generateInviteCode } = await import("@/lib/household");
 
     const admin = randomUUID();
     profileIds.push(admin);
-    await db.insert(profiles).values([{ id: admin, email: `tz-${admin}@t.dev`, name: "Tess" }]);
+    await sql`insert into profiles (id, email, name) values (${admin}, ${`tz-${admin}@t.dev`}, ${"Tess"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "TZ House", adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"TZ House"}, ${admin}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([{ householdId: hh.id, userId: admin, role: "admin" }]);
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${admin}, ${"admin"})`;
 
     const iso = (daysAgo: number) => {
       const d = new Date();
@@ -245,11 +249,12 @@ describe.skipIf(!hasDb)("chore history read model: 14-day window by occurrence d
       return d.toISOString().slice(0, 10);
     };
 
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Sweep", rrule: "FREQ=DAILY", scheduleFrom: iso(10), createdBy: admin })
-      .returning();
-    await db.insert(choreAssignments).values([{ choreId: chore.id, userId: admin }]);
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Sweep"}, ${"FREQ=DAILY"}, ${iso(10)}, ${admin})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${admin})`;
 
     // Pretend the viewer's local "today" is 3 days ago. The occurrence on that
     // day must be excluded (still forward-looking), the day before must be overdue.

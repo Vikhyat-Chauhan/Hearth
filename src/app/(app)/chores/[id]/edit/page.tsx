@@ -2,8 +2,7 @@
 // the household members, then renders the shared ChoreForm in edit mode.
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
-import { db, chores, choreAssignments } from "@/db";
+import { sql } from "@/db";
 import { getUser } from "@/lib/supabase/server";
 import { isAdmin, listMembers } from "@/lib/household";
 import { stripScheduleSuffix } from "@/lib/recurrence";
@@ -17,7 +16,24 @@ export default async function EditChorePage({ params }: { params: Promise<{ id: 
   const user = await getUser();
   if (!user) redirect("/");
 
-  const [chore] = await db.select().from(chores).where(eq(chores.id, id)).limit(1);
+  const [chore] = await sql<
+    {
+      id: string;
+      householdId: string;
+      title: string;
+      description: string | null;
+      rrule: string;
+      scheduleFrom: string | null;
+      createdBy: string;
+      active: boolean;
+      createdAt: Date;
+    }[]
+  >`
+    select id, household_id, title, description, rrule, schedule_from, created_by, active, created_at
+    from chores
+    where id = ${id}
+    limit 1
+  `;
   if (!chore) notFound();
 
   if (!(await isAdmin(user.id, chore.householdId))) {
@@ -37,7 +53,7 @@ export default async function EditChorePage({ params }: { params: Promise<{ id: 
   }
 
   const [assignmentRows, members] = await Promise.all([
-    db.select({ userId: choreAssignments.userId }).from(choreAssignments).where(eq(choreAssignments.choreId, id)),
+    sql<{ userId: string }[]>`select user_id from chore_assignments where chore_id = ${id}`,
     listMembers(chore.householdId),
   ]);
 

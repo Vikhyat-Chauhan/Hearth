@@ -2,15 +2,7 @@
 // — so the selection rules (who gets emailed, what's due today) are unit-testable
 // without sending mail. The actual sending lives in src/lib/email.ts.
 
-import { eq, and, inArray, gte, lte } from "drizzle-orm";
-import {
-  db,
-  chores,
-  choreAssignments,
-  choreLogs,
-  profiles,
-  households,
-} from "@/db";
+import { sql } from "@/db";
 import { listMembers } from "@/lib/household";
 import { nextOccurrences, toISODate } from "@/lib/recurrence";
 
@@ -67,40 +59,52 @@ export async function dueChoreDigests(): Promise<DueChoreDigest[]> {
   const lookbackStart = toISODate(new Date(Date.now() - OVERDUE_LOOKBACK_DAYS * 86400000));
 
   // Every active chore + each assignee's profile + household name, in one pass.
-  const rows = await db
-    .select({
-      choreId: chores.id,
-      title: chores.title,
-      rrule: chores.rrule,
-      scheduleFrom: chores.scheduleFrom,
-      createdAt: chores.createdAt,
-      householdName: households.name,
-      userId: choreAssignments.userId,
-      email: profiles.email,
-      name: profiles.name,
-      notifyChores: profiles.notifyChores,
-    })
-    .from(chores)
-    .innerJoin(choreAssignments, eq(choreAssignments.choreId, chores.id))
-    .innerJoin(profiles, eq(choreAssignments.userId, profiles.id))
-    .innerJoin(households, eq(chores.householdId, households.id))
-    .where(eq(chores.active, true));
+  const rows = await sql<
+    {
+      choreId: string;
+      title: string;
+      rrule: string;
+      scheduleFrom: string | null;
+      createdAt: Date;
+      householdName: string;
+      userId: string;
+      email: string;
+      name: string | null;
+      notifyChores: boolean;
+    }[]
+  >`
+    select
+      c.id as chore_id,
+      c.title,
+      c.rrule,
+      c.schedule_from,
+      c.created_at,
+      h.name as household_name,
+      ca.user_id,
+      p.email,
+      p.name,
+      p.notify_chores
+    from chores c
+    inner join chore_assignments ca on ca.chore_id = c.id
+    inner join profiles p on ca.user_id = p.id
+    inner join households h on c.household_id = h.id
+    where c.active = true
+  `;
 
   if (rows.length === 0) return [];
 
   // Which (chore, occurrence) pairs are already completed (any assignee) across
   // the overdue window through today. Keyed `${choreId}|${date}`.
   const choreIds = [...new Set(rows.map((r) => r.choreId))];
-  const doneRows = await db
-    .select({ choreId: choreLogs.choreId, occurrenceDate: choreLogs.occurrenceDate })
-    .from(choreLogs)
-    .where(
-      and(
-        inArray(choreLogs.choreId, choreIds),
-        gte(choreLogs.occurrenceDate, lookbackStart),
-        lte(choreLogs.occurrenceDate, today),
-      ),
-    );
+  const doneRows = choreIds.length
+    ? await sql<{ choreId: string; occurrenceDate: string }[]>`
+        select chore_id, occurrence_date
+        from chore_logs
+        where chore_id in ${sql(choreIds)}
+          and occurrence_date >= ${lookbackStart}
+          and occurrence_date <= ${today}
+      `
+    : [];
   const doneSet = new Set(doneRows.map((r) => `${r.choreId}|${r.occurrenceDate}`));
 
   // Group due-today titles + overdue chores by recipient (keyed by user). A user

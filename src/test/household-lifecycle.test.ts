@@ -18,49 +18,52 @@ function req(url: string, method: string, body: unknown) {
 
 describe.skipIf(!hasDb)("household lifecycle: leave / delete / transfer", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   // Seed an admin + two members + a chore assigned to both members. Returns ids.
   async function seedHousehold(name: string) {
-    const { db, profiles, households, memberships, chores, choreAssignments } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const admin = randomUUID();
     const m1 = randomUUID();
     const m2 = randomUUID();
     profileIds.push(admin, m1, m2);
-    await db.insert(profiles).values([
-      { id: admin, email: `a-${admin}@t.dev`, name: "Admin" },
-      { id: m1, email: `m1-${m1}@t.dev`, name: "Mem One" },
-      { id: m2, email: `m2-${m2}@t.dev`, name: "Mem Two" },
-    ]);
-    const [hh] = await db
-      .insert(households)
-      .values({ name, adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    await sql`
+      insert into profiles (id, email, name) values
+      (${admin}, ${`a-${admin}@t.dev`}, ${"Admin"}),
+      (${m1}, ${`m1-${m1}@t.dev`}, ${"Mem One"}),
+      (${m2}, ${`m2-${m2}@t.dev`}, ${"Mem Two"})
+    `;
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${name}, ${admin}, ${generateInviteCode()})
+      returning *
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: admin, role: "admin" },
-      { householdId: hh.id, userId: m1, role: "member" },
-      { householdId: hh.id, userId: m2, role: "member" },
-    ]);
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Mop", rrule: "FREQ=WEEKLY;BYDAY=FR", createdBy: admin })
-      .returning();
-    await db.insert(choreAssignments).values([
-      { choreId: chore.id, userId: m1 },
-      { choreId: chore.id, userId: m2 },
-    ]);
+    await sql`
+      insert into memberships (household_id, user_id, role) values
+      (${hh.id}, ${admin}, ${"admin"}),
+      (${hh.id}, ${m1}, ${"member"}),
+      (${hh.id}, ${m2}, ${"member"})
+    `;
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Mop"}, ${"FREQ=WEEKLY;BYDAY=FR"}, ${admin})
+      returning *
+    `;
+    await sql`
+      insert into chore_assignments (chore_id, user_id) values
+      (${chore.id}, ${m1}),
+      (${chore.id}, ${m2})
+    `;
     return { admin, m1, m2, hh, chore };
   }
 
   it("member leaves: removes their membership + assignments, admin can't leave", async () => {
-    const { db, memberships, choreAssignments } = await import("@/db");
-    const { eq, and } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { POST: LEAVE } = await import("@/app/api/households/leave/route");
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
@@ -78,18 +81,18 @@ describe.skipIf(!hasDb)("household lifecycle: leave / delete / transfer", () => 
     mocked.mockResolvedValue({ id: m1 });
     expect((await LEAVE(req("http://t/api/households/leave", "POST", { householdId: hh.id }))).status).toBe(200);
 
-    const m1Membership = await db
-      .select()
-      .from(memberships)
-      .where(and(eq(memberships.householdId, hh.id), eq(memberships.userId, m1)));
+    const m1Membership = await sql`
+      select * from memberships where household_id = ${hh.id} and user_id = ${m1}
+    `;
     expect(m1Membership).toHaveLength(0);
-    const assignments = await db.select().from(choreAssignments).where(eq(choreAssignments.choreId, chore.id));
+    const assignments = await sql<{ userId: string }[]>`
+      select * from chore_assignments where chore_id = ${chore.id}
+    `;
     expect(assignments.map((a) => a.userId)).toEqual([m2]);
   });
 
   it("admin transfers to a member and leaves; non-admin/self/non-member are rejected", async () => {
-    const { db, households, memberships } = await import("@/db");
-    const { eq, and } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { POST: TRANSFER } = await import("@/app/api/households/transfer/route");
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
@@ -116,23 +119,22 @@ describe.skipIf(!hasDb)("household lifecycle: leave / delete / transfer", () => 
       (await TRANSFER(req("http://t/api/households/transfer", "POST", { householdId: hh.id, newAdminUserId: m1 }))).status,
     ).toBe(200);
 
-    const [m1Row] = await db
-      .select()
-      .from(memberships)
-      .where(and(eq(memberships.householdId, hh.id), eq(memberships.userId, m1)));
+    const [m1Row] = await sql<{ role: string }[]>`
+      select * from memberships where household_id = ${hh.id} and user_id = ${m1}
+    `;
     expect(m1Row.role).toBe("admin");
-    const [hhRow] = await db.select().from(households).where(eq(households.id, hh.id));
+    const [hhRow] = await sql<{ adminUserId: string }[]>`
+      select * from households where id = ${hh.id}
+    `;
     expect(hhRow.adminUserId).toBe(m1);
-    const oldAdmin = await db
-      .select()
-      .from(memberships)
-      .where(and(eq(memberships.householdId, hh.id), eq(memberships.userId, admin)));
+    const oldAdmin = await sql`
+      select * from memberships where household_id = ${hh.id} and user_id = ${admin}
+    `;
     expect(oldAdmin).toHaveLength(0);
   });
 
   it("admin deletes the household (cascade); a member is forbidden", async () => {
-    const { db, households, memberships, chores } = await import("@/db");
-    const { eq } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { DELETE } = await import("@/app/api/households/route");
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
@@ -146,8 +148,8 @@ describe.skipIf(!hasDb)("household lifecycle: leave / delete / transfer", () => 
     mocked.mockResolvedValue({ id: admin });
     expect((await DELETE(req("http://t/api/households", "DELETE", { householdId: hh.id }))).status).toBe(200);
 
-    expect(await db.select().from(households).where(eq(households.id, hh.id))).toHaveLength(0);
-    expect(await db.select().from(memberships).where(eq(memberships.householdId, hh.id))).toHaveLength(0);
-    expect(await db.select().from(chores).where(eq(chores.id, chore.id))).toHaveLength(0);
+    expect(await sql`select * from households where id = ${hh.id}`).toHaveLength(0);
+    expect(await sql`select * from memberships where household_id = ${hh.id}`).toHaveLength(0);
+    expect(await sql`select * from chores where id = ${chore.id}`).toHaveLength(0);
   });
 });

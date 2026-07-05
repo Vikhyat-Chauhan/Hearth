@@ -35,49 +35,43 @@ const channelIds: string[] = [];
 
 describe.skipIf(!hasDb)("refreshExpiringWatches", () => {
   afterAll(async () => {
-    const { db, profiles, calendarChannels } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (channelIds.length) await db.delete(calendarChannels).where(inArray(calendarChannels.channelId, channelIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (channelIds.length) await sql`delete from calendar_channels where channel_id in ${sql(channelIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("clears an expiring channel for a disconnected user and leaves far-future ones", async () => {
-    const { db, profiles, calendarChannels } = await import("@/db");
+    const { sql } = await import("@/db");
     const { refreshExpiringWatches } = await import("@/lib/calendar-twoway");
-    const { eq } = await import("drizzle-orm");
 
     // Disconnected user (no Google token) with a channel expiring in 1h → within the
     // 48h window. refreshExpiringWatches drops it; registerWatch self-skips (no token).
     const expiringUser = randomUUID();
     profileIds.push(expiringUser);
-    await db.insert(profiles).values({ id: expiringUser, email: `exp-${expiringUser}@test.dev`, name: "Exp" });
+    await sql`insert into profiles (id, email, name) values (${expiringUser}, ${`exp-${expiringUser}@test.dev`}, ${"Exp"})`;
     const expiringChannel = randomUUID();
     channelIds.push(expiringChannel);
-    await db.insert(calendarChannels).values({
-      userId: expiringUser,
-      channelId: expiringChannel,
-      resourceId: "res-exp",
-      expiration: new Date(Date.now() + 60 * 60 * 1000),
-    });
+    await sql`
+      insert into calendar_channels (user_id, channel_id, resource_id, expiration)
+      values (${expiringUser}, ${expiringChannel}, ${"res-exp"}, ${new Date(Date.now() + 60 * 60 * 1000)})
+    `;
 
     // A different user whose channel is a week out → untouched.
     const liveUser = randomUUID();
     profileIds.push(liveUser);
-    await db.insert(profiles).values({ id: liveUser, email: `live-${liveUser}@test.dev`, name: "Live" });
+    await sql`insert into profiles (id, email, name) values (${liveUser}, ${`live-${liveUser}@test.dev`}, ${"Live"})`;
     const liveChannel = randomUUID();
     channelIds.push(liveChannel);
-    await db.insert(calendarChannels).values({
-      userId: liveUser,
-      channelId: liveChannel,
-      resourceId: "res-live",
-      expiration: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    });
+    await sql`
+      insert into calendar_channels (user_id, channel_id, resource_id, expiration)
+      values (${liveUser}, ${liveChannel}, ${"res-live"}, ${new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)})
+    `;
 
     const result = await refreshExpiringWatches("https://example.com/api/calendar/webhook");
     expect(result.skipped).toBeGreaterThanOrEqual(1); // disconnected user → skipped
 
     // Expiring channel was cleared; far-future channel untouched.
-    expect(await db.select().from(calendarChannels).where(eq(calendarChannels.channelId, expiringChannel))).toHaveLength(0);
-    expect(await db.select().from(calendarChannels).where(eq(calendarChannels.channelId, liveChannel))).toHaveLength(1);
+    expect(await sql`select id from calendar_channels where channel_id = ${expiringChannel}`).toHaveLength(0);
+    expect(await sql`select id from calendar_channels where channel_id = ${liveChannel}`).toHaveLength(1);
   });
 });

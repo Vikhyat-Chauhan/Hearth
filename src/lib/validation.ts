@@ -1,8 +1,7 @@
 // Validation contract — one zod schema per entity (create/update).
 //
-// FROZEN after Sprint 0. This is the single source of validation truth; every
-// stream's API routes reuse these schemas so rules stay consistent. Changes go
-// through the user (Schema Change Protocol).
+// Single source of validation truth; every route reuses these schemas so
+// rules stay consistent.
 //
 // Pattern for an API route:
 //
@@ -22,29 +21,19 @@ import { toISODate } from "@/lib/recurrence";
 /**
  * Validate an unknown payload against a schema. Returns a discriminated result
  * so callers handle the failure path explicitly (never throw past the route).
- *
- * `fieldErrors` maps each invalid field's path (e.g. "title", "splits") to its
- * first message, so forms can surface errors inline per-field. `error` keeps the
- * combined single-string form for callers that just want one message.
  */
 export function parseBody<T extends z.ZodTypeAny>(
   schema: T,
   payload: unknown,
 ):
   | { success: true; data: z.infer<T> }
-  | { success: false; error: string; issues: z.ZodIssue[]; fieldErrors: Record<string, string> } {
+  | { success: false; error: string; issues: z.ZodIssue[] } {
   const result = schema.safeParse(payload);
   if (result.success) return { success: true, data: result.data };
-  const fieldErrors: Record<string, string> = {};
-  for (const issue of result.error.issues) {
-    const key = issue.path.join(".") || "_";
-    if (!(key in fieldErrors)) fieldErrors[key] = issue.message;
-  }
   return {
     success: false,
     error: result.error.issues.map((i) => i.message).join("; "),
     issues: result.error.issues,
-    fieldErrors,
   };
 }
 
@@ -92,8 +81,8 @@ export const rrule = z
   .refine(isValidRRule, "Recurrence must be a valid RRULE (e.g. FREQ=WEEKLY;BYDAY=MO)");
 
 // ---------------------------------------------------------------------------
-// Entity schemas — the single source of validation truth. Every stream's API
-// routes reuse these. FROZEN after Sprint 0.
+// Entity schemas — the single source of validation truth. Every route reuses
+// these.
 // ---------------------------------------------------------------------------
 
 export const householdCreateSchema = z.object({

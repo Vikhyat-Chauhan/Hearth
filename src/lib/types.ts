@@ -3,23 +3,14 @@
 // FROZEN after Sprint 0: parallel feature streams read these but never edit them.
 // Changes go through the user (Schema Change Protocol in docs/4-ORCHESTRATION.md).
 //
-// These mirror the Drizzle row types in src/db/schema.ts. Import entity row types
-// from there (`typeof households.$inferSelect`) for DB code; use these hand-written
-// shapes for API/UI contracts and enums shared across streams.
+// These are the source of truth for DB row shapes (see src/db/index.ts for the
+// `sql` client) as well as API/UI contracts and enums shared across streams.
+// Not every table has a named type here — call sites that only need an ad hoc
+// subset of columns type their query inline with `sql<{...}[]>` instead.
 
 export type Role = "admin" | "member";
 
 export type CalendarProvider = "google";
-
-/** A household member's profile. id === the Supabase auth user id. */
-export interface UserProfile {
-  id: string;
-  email: string;
-  name: string | null;
-  /** Encrypted Google refresh token; null until the user connects Google. Never sent to the client. */
-  googleRefreshTokenEnc: string | null;
-  createdAt: Date;
-}
 
 export interface Household {
   id: string;
@@ -51,21 +42,6 @@ export interface Chore {
   createdAt: Date;
 }
 
-export interface ChoreAssignment {
-  choreId: string;
-  userId: string;
-}
-
-/** Honor-system completion. Any-one-marks-it: unique per (choreId, occurrenceDate). */
-export interface ChoreLog {
-  id: string;
-  choreId: string;
-  userId: string;
-  /** The occurrence's calendar date (YYYY-MM-DD). */
-  occurrenceDate: string;
-  completedAt: Date;
-}
-
 /** Maps a chore's calendar event for one assignee. Unique per (userId, choreId). */
 export interface CalendarLink {
   id: string;
@@ -74,12 +50,6 @@ export interface CalendarLink {
   provider: CalendarProvider;
   externalEventId: string;
   lastSyncedAt: Date;
-}
-
-/** A chore as the /chores view needs it: the chore plus its assignees and the dates already marked done. */
-export interface ChoreWithStatus extends Chore {
-  assigneeUserIds: string[];
-  completedOccurrences: string[];
 }
 
 // --- P2 / later-SCOPE-phase shapes (additive). Money is integer cents. ---
@@ -91,17 +61,6 @@ export interface Announcement {
   authorId: string;
   body: string;
   isAnonymous: boolean;
-  createdAt: Date;
-}
-
-/** SCOPE Phase 2 — a shared shopping-list item. */
-export interface ShoppingItem {
-  id: string;
-  householdId: string;
-  name: string;
-  addedBy: string;
-  checked: boolean;
-  checkedBy: string | null;
   createdAt: Date;
 }
 
@@ -125,23 +84,6 @@ export interface Expense {
   description: string;
   amountCents: number;
   paidBy: string;
-  createdBy: string;
-  createdAt: Date;
-}
-
-export interface ExpenseSplit {
-  expenseId: string;
-  userId: string;
-  shareCents: number;
-}
-
-/** A direct payment from one member to another that settles balances. */
-export interface Settlement {
-  id: string;
-  householdId: string;
-  fromUserId: string;
-  toUserId: string;
-  amountCents: number;
   createdBy: string;
   createdAt: Date;
 }

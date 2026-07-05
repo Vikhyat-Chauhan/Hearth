@@ -20,30 +20,30 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("shopping list read model", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("orders unchecked items before checked ones", async () => {
-    const { db, profiles, households, memberships, shoppingItems } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { listShoppingItems } = await import("@/lib/shopping");
 
     const uid = randomUUID();
     profileIds.push(uid);
-    await db.insert(profiles).values({ id: uid, email: `s-${uid}@test.dev`, name: "Shopper" });
+    await sql`insert into profiles (id, email, name) values (${uid}, ${`s-${uid}@test.dev`}, ${"Shopper"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Cart House", adminUserId: uid, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Cart House"}, ${uid}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: uid, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${uid}, ${"admin"})`;
 
-    await db.insert(shoppingItems).values({ householdId: hh.id, name: "Bought", addedBy: uid, checked: true });
-    await db.insert(shoppingItems).values({ householdId: hh.id, name: "Needed", addedBy: uid, checked: false });
+    await sql`insert into shopping_items (household_id, name, added_by, checked) values (${hh.id}, ${"Bought"}, ${uid}, ${true})`;
+    await sql`insert into shopping_items (household_id, name, added_by, checked) values (${hh.id}, ${"Needed"}, ${uid}, ${false})`;
 
     const list = await listShoppingItems(hh.id);
     expect(list).toHaveLength(2);

@@ -4,23 +4,13 @@ import { redirect } from "next/navigation";
 import { getUser } from "@/lib/supabase/server";
 import { getHouseholdContext } from "@/lib/household";
 import { listBills } from "@/lib/bills";
-import { formatCents } from "@/lib/utils";
-import { EmptyState } from "@/components/states";
+import { formatCents, formatShortDate } from "@/lib/utils";
+import { EmptyState, NoHouseholdEmptyState } from "@/components/states";
 import PageHeader from "@/components/ui/PageHeader";
-import LinkButton from "@/components/ui/LinkButton";
 import Badge from "@/components/ui/Badge";
 import BillForm from "@/components/BillForm";
 import BillPaidToggle from "@/components/BillPaidToggle";
 import DeleteButton from "@/components/DeleteButton";
-
-function formatDue(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 export default async function BillsPage() {
   const user = await getUser();
@@ -29,14 +19,7 @@ export default async function BillsPage() {
   const ctx = await getHouseholdContext(user.id);
   if (!ctx) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-12">
-        <EmptyState
-          title="No household yet"
-          description="Create or join a household to track bills."
-          icon="🧾"
-          action={<LinkButton href="/household">Go to household</LinkButton>}
-        />
-      </main>
+      <NoHouseholdEmptyState description="Create or join a household to track bills." icon="🧾" />
     );
   }
 
@@ -83,7 +66,7 @@ export default async function BillsPage() {
                   <Badge variant={bill.paid ? "paid" : "unpaid"}>{bill.paid ? "Paid" : "Unpaid"}</Badge>
                 </div>
                 {bill.dueDate && (
-                  <p className="text-xs text-faint">Due {formatDue(bill.dueDate)}</p>
+                  <p className="text-xs text-faint">Due {formatShortDate(bill.dueDate)}</p>
                 )}
               </div>
               <BillPaidToggle billId={bill.id} paid={bill.paid} />

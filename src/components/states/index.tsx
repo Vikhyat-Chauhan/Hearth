@@ -2,6 +2,7 @@
 // Reuse these everywhere so loading/empty/error look consistent across features.
 
 import type { ReactNode } from "react";
+import LinkButton from "@/components/ui/LinkButton";
 
 export function LoadingState({ label = "Loading…" }: { label?: string }) {
   return (
@@ -39,6 +40,29 @@ export function EmptyState({
       {description && <p className="max-w-sm text-sm text-muted">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
+  );
+}
+
+/**
+ * The "no household yet" empty state every household-scoped page falls back
+ * to, wrapped in the page's standard `<main>` container.
+ */
+export function NoHouseholdEmptyState({
+  description,
+  icon,
+}: {
+  description: string;
+  icon: ReactNode;
+}) {
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-12">
+      <EmptyState
+        title="No household yet"
+        description={description}
+        icon={icon}
+        action={<LinkButton href="/household">Go to household</LinkButton>}
+      />
+    </main>
   );
 }
 

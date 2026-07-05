@@ -32,30 +32,30 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("announcements read model", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("persists an announcement and lists it newest-first with author info", async () => {
-    const { db, profiles, households, memberships, announcements } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { listAnnouncements } = await import("@/lib/announcements");
 
     const authorId = randomUUID();
     profileIds.push(authorId);
-    await db.insert(profiles).values({ id: authorId, email: `a-${authorId}@test.dev`, name: "Poster" });
+    await sql`insert into profiles (id, email, name) values (${authorId}, ${`a-${authorId}@test.dev`}, ${"Poster"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Board House", adminUserId: authorId, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Board House"}, ${authorId}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: authorId, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${authorId}, ${"admin"})`;
 
-    await db.insert(announcements).values({ householdId: hh.id, authorId, body: "First post" });
-    await db.insert(announcements).values({ householdId: hh.id, authorId, body: "Second post" });
+    await sql`insert into announcements (household_id, author_id, body) values (${hh.id}, ${authorId}, ${"First post"})`;
+    await sql`insert into announcements (household_id, author_id, body) values (${hh.id}, ${authorId}, ${"Second post"})`;
 
     const list = await listAnnouncements(hh.id);
     expect(list).toHaveLength(2);
@@ -64,23 +64,24 @@ describe.skipIf(!hasDb)("announcements read model", () => {
   });
 
   it("hides the author name for anonymous posts but keeps it for normal ones", async () => {
-    const { db, profiles, households, memberships, announcements } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { listAnnouncements } = await import("@/lib/announcements");
 
     const authorId = randomUUID();
     profileIds.push(authorId);
-    await db.insert(profiles).values({ id: authorId, email: `anon-${authorId}@test.dev`, name: "Secret Poster" });
+    await sql`insert into profiles (id, email, name) values (${authorId}, ${`anon-${authorId}@test.dev`}, ${"Secret Poster"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Anon House", adminUserId: authorId, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Anon House"}, ${authorId}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: authorId, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${authorId}, ${"admin"})`;
 
-    await db.insert(announcements).values({ householdId: hh.id, authorId, body: "Signed", isAnonymous: false });
-    await db.insert(announcements).values({ householdId: hh.id, authorId, body: "Hidden", isAnonymous: true });
+    await sql`insert into announcements (household_id, author_id, body, is_anonymous) values (${hh.id}, ${authorId}, ${"Signed"}, ${false})`;
+    await sql`insert into announcements (household_id, author_id, body, is_anonymous) values (${hh.id}, ${authorId}, ${"Hidden"}, ${true})`;
 
     const list = await listAnnouncements(hh.id);
     const anon = list.find((a) => a.body === "Hidden")!;

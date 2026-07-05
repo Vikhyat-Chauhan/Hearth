@@ -1,7 +1,5 @@
 // Google Calendar sync — the ONLY module that talks to the Google Calendar API.
-//
-// FROZEN contract after Sprint 0. The chore feature streams call these functions;
-// no other file touches Google directly. One-way sync (app → calendar): create,
+// No other file touches Google directly. One-way sync (app → calendar): create,
 // update, and delete a recurring event on a single assignee's calendar.
 //
 // Design rules (from CLAUDE.md):
@@ -190,8 +188,6 @@ export async function restoreChoreInstance(
 // current event state. Best-effort and skipped when Google isn't connected.
 // ---------------------------------------------------------------------------
 
-const CHANNELS_STOP_URL = "https://www.googleapis.com/calendar/v3/channels/stop";
-
 export type WatchResult =
   | { status: "watching"; resourceId: string; expiration: number | null }
   | { status: "skipped" };
@@ -223,21 +219,6 @@ export async function watchCalendar(
     resourceId: json.resourceId,
     expiration: json.expiration ? Number(json.expiration) : null,
   };
-}
-
-/** Stop a previously-registered watch channel. Best-effort; never throws hard. */
-export async function stopChannel(
-  refreshTokenEnc: string | null,
-  channelId: string,
-  resourceId: string,
-): Promise<void> {
-  if (!refreshTokenEnc || !googleConfigured()) return;
-  const accessToken = await getAccessToken(decryptToken(refreshTokenEnc));
-  await fetchWithTimeout(CHANNELS_STOP_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ id: channelId, resourceId }),
-  }).catch(() => undefined);
 }
 
 export type EventStatus = "active" | "missing" | "skipped";

@@ -17,27 +17,21 @@ function req(body: unknown) {
 
 describe.skipIf(!hasDb)("theme preference: PATCH /api/settings/theme", () => {
   afterAll(async () => {
-    const { db, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   async function seedProfile() {
-    const { db, profiles } = await import("@/db");
+    const { sql } = await import("@/db");
     const id = randomUUID();
     profileIds.push(id);
-    await db.insert(profiles).values({ id, email: `t-${id}@t.dev`, name: "Themer" });
+    await sql`insert into profiles (id, email, name) values (${id}, ${`t-${id}@t.dev`}, ${"Themer"})`;
     return id;
   }
 
   async function themeOf(id: string) {
-    const { db, profiles } = await import("@/db");
-    const { eq } = await import("drizzle-orm");
-    const [row] = await db
-      .select({ theme: profiles.theme })
-      .from(profiles)
-      .where(eq(profiles.id, id))
-      .limit(1);
+    const { sql } = await import("@/db");
+    const [row] = await sql<{ theme: string }[]>`select theme from profiles where id = ${id} limit 1`;
     return row?.theme;
   }
 

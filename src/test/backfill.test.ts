@@ -16,15 +16,13 @@ const req = () => new Request("http://localhost/api/calendar/backfill", { method
 
 describe.skipIf(!hasDb)("connect Google later — backfill", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("rejects when not connected, and backfills CalendarLinks when connected", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, calendarLinks } = await import("@/db");
-    const { eq, and } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { getUser } = await import("@/lib/supabase/server");
     const { POST } = await import("@/app/api/calendar/backfill/route");
     const { generateInviteCode } = await import("@/lib/household");
@@ -32,21 +30,24 @@ describe.skipIf(!hasDb)("connect Google later — backfill", () => {
     const connectedUser = randomUUID();
     const unconnectedUser = randomUUID();
     profileIds.push(connectedUser, unconnectedUser);
-    await db.insert(profiles).values([
-      { id: connectedUser, email: `c-${connectedUser}@t.dev`, name: "C", googleRefreshTokenEnc: "enc-token" },
-      { id: unconnectedUser, email: `u-${unconnectedUser}@t.dev`, name: "U" }, // no token
-    ]);
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Backfill House", adminUserId: connectedUser, inviteCode: generateInviteCode() })
-      .returning();
+    await sql`
+      insert into profiles (id, email, name, google_refresh_token_enc) values
+      (${connectedUser}, ${`c-${connectedUser}@t.dev`}, ${"C"}, ${"enc-token"}),
+      (${unconnectedUser}, ${`u-${unconnectedUser}@t.dev`}, ${"U"}, ${null})
+    `;
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Backfill House"}, ${connectedUser}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: connectedUser, role: "admin" });
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Trash", rrule: "FREQ=WEEKLY;BYDAY=MO", createdBy: connectedUser })
-      .returning();
-    await db.insert(choreAssignments).values({ choreId: chore.id, userId: connectedUser });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${connectedUser}, ${"admin"})`;
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Trash"}, ${"FREQ=WEEKLY;BYDAY=MO"}, ${connectedUser})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${connectedUser})`;
 
     const mocked = getUser as unknown as ReturnType<typeof vi.fn>;
 
@@ -61,10 +62,9 @@ describe.skipIf(!hasDb)("connect Google later — backfill", () => {
     const body = await res.json();
     expect(body.data.synced).toBeGreaterThanOrEqual(1);
 
-    const links = await db
-      .select()
-      .from(calendarLinks)
-      .where(and(eq(calendarLinks.userId, connectedUser), eq(calendarLinks.choreId, chore.id)));
+    const links = await sql<{ externalEventId: string }[]>`
+      select external_event_id from calendar_links where user_id = ${connectedUser} and chore_id = ${chore.id}
+    `;
     expect(links).toHaveLength(1);
     expect(links[0].externalEventId).toBe("evt_test");
   });

@@ -6,7 +6,7 @@ import { getUser } from "@/lib/supabase/server";
 import { getHouseholdContext } from "@/lib/household";
 import { getMyChores, getHouseholdChores, getChoreHistory } from "@/lib/chores";
 import { viewerToday } from "@/lib/today";
-import { EmptyState } from "@/components/states";
+import { NoHouseholdEmptyState } from "@/components/states";
 import PageHeader from "@/components/ui/PageHeader";
 import LinkButton from "@/components/ui/LinkButton";
 import ChoreTabs from "@/components/ChoreTabs";
@@ -18,14 +18,10 @@ export default async function ChoresPage() {
   const ctx = await getHouseholdContext(user.id);
   if (!ctx) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-12">
-        <EmptyState
-          title="No household yet"
-          description="Create or join a household to start seeing your chores."
-          icon="✓"
-          action={<LinkButton href="/household">Go to household</LinkButton>}
-        />
-      </main>
+      <NoHouseholdEmptyState
+        description="Create or join a household to start seeing your chores."
+        icon="✓"
+      />
     );
   }
 

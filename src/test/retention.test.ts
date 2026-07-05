@@ -33,19 +33,16 @@ function daysAgo(n: number): Date {
 
 describe.skipIf(!hasDb)("pruneOldData", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     // households cascade-delete chores/logs/announcements/shopping_items.
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("deletes data past its window and keeps recent data", async () => {
-    const { db, profiles, households, memberships, chores, choreLogs, announcements, shoppingItems } =
-      await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { pruneOldData } = await import("@/lib/retention");
-    const { eq } = await import("drizzle-orm");
 
     // Tight windows so the test's "old" rows fall outside them deterministically.
     process.env.RETENTION_CHORELOG_DAYS = "30";
@@ -54,64 +51,78 @@ describe.skipIf(!hasDb)("pruneOldData", () => {
 
     const uid = randomUUID();
     profileIds.push(uid);
-    await db.insert(profiles).values({ id: uid, email: `ret-${uid}@test.dev`, name: "Ret" });
+    await sql`insert into profiles (id, email, name) values (${uid}, ${`ret-${uid}@test.dev`}, ${"Ret"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Retention House", adminUserId: uid, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Retention House"}, ${uid}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values({ householdId: hh.id, userId: uid, role: "admin" });
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${uid}, ${"admin"})`;
 
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Trash", rrule: "FREQ=DAILY", scheduleFrom: toISODate(daysAgo(100)), createdBy: uid })
-      .returning();
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Trash"}, ${"FREQ=DAILY"}, ${toISODate(daysAgo(100))}, ${uid})
+      returning id
+    `;
 
     // chore_logs: one old (by occurrence_date), one recent.
-    await db.insert(choreLogs).values([
-      { choreId: chore.id, userId: uid, occurrenceDate: toISODate(daysAgo(100)) },
-      { choreId: chore.id, userId: uid, occurrenceDate: toISODate(daysAgo(2)) },
-    ]);
+    await sql`
+      insert into chore_logs ${sql(
+        [
+          { choreId: chore.id, userId: uid, occurrenceDate: toISODate(daysAgo(100)) },
+          { choreId: chore.id, userId: uid, occurrenceDate: toISODate(daysAgo(2)) },
+        ],
+        "choreId",
+        "userId",
+        "occurrenceDate",
+      )}
+    `;
 
     // announcements: one old, one recent (created_at).
-    const [oldAnn] = await db
-      .insert(announcements)
-      .values({ householdId: hh.id, authorId: uid, body: "old", createdAt: daysAgo(100) })
-      .returning();
-    const [newAnn] = await db
-      .insert(announcements)
-      .values({ householdId: hh.id, authorId: uid, body: "new", createdAt: daysAgo(1) })
-      .returning();
+    const [oldAnn] = await sql<{ id: string }[]>`
+      insert into announcements (household_id, author_id, body, created_at)
+      values (${hh.id}, ${uid}, ${"old"}, ${daysAgo(100)})
+      returning id
+    `;
+    const [newAnn] = await sql<{ id: string }[]>`
+      insert into announcements (household_id, author_id, body, created_at)
+      values (${hh.id}, ${uid}, ${"new"}, ${daysAgo(1)})
+      returning id
+    `;
 
     // shopping_items: old+checked (pruned), old+unchecked (kept), recent+checked (kept).
-    const [oldChecked] = await db
-      .insert(shoppingItems)
-      .values({ householdId: hh.id, name: "old checked", addedBy: uid, checked: true, createdAt: daysAgo(100) })
-      .returning();
-    const [oldOpen] = await db
-      .insert(shoppingItems)
-      .values({ householdId: hh.id, name: "old open", addedBy: uid, checked: false, createdAt: daysAgo(100) })
-      .returning();
-    const [recentChecked] = await db
-      .insert(shoppingItems)
-      .values({ householdId: hh.id, name: "recent checked", addedBy: uid, checked: true, createdAt: daysAgo(1) })
-      .returning();
+    const [oldChecked] = await sql<{ id: string }[]>`
+      insert into shopping_items (household_id, name, added_by, checked, created_at)
+      values (${hh.id}, ${"old checked"}, ${uid}, ${true}, ${daysAgo(100)})
+      returning id
+    `;
+    const [oldOpen] = await sql<{ id: string }[]>`
+      insert into shopping_items (household_id, name, added_by, checked, created_at)
+      values (${hh.id}, ${"old open"}, ${uid}, ${false}, ${daysAgo(100)})
+      returning id
+    `;
+    const [recentChecked] = await sql<{ id: string }[]>`
+      insert into shopping_items (household_id, name, added_by, checked, created_at)
+      values (${hh.id}, ${"recent checked"}, ${uid}, ${true}, ${daysAgo(1)})
+      returning id
+    `;
 
     await pruneOldData();
 
     // chore_logs: old gone, recent kept.
-    const logs = await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id));
+    const logs = await sql<{ occurrenceDate: string }[]>`select occurrence_date from chore_logs where chore_id = ${chore.id}`;
     expect(logs.map((l) => l.occurrenceDate)).toContain(toISODate(daysAgo(2)));
     expect(logs.map((l) => l.occurrenceDate)).not.toContain(toISODate(daysAgo(100)));
 
     // announcements: old gone, recent kept.
-    expect(await db.select().from(announcements).where(eq(announcements.id, oldAnn.id))).toHaveLength(0);
-    expect(await db.select().from(announcements).where(eq(announcements.id, newAnn.id))).toHaveLength(1);
+    expect(await sql`select id from announcements where id = ${oldAnn.id}`).toHaveLength(0);
+    expect(await sql`select id from announcements where id = ${newAnn.id}`).toHaveLength(1);
 
     // shopping_items: only old+checked pruned.
-    expect(await db.select().from(shoppingItems).where(eq(shoppingItems.id, oldChecked.id))).toHaveLength(0);
-    expect(await db.select().from(shoppingItems).where(eq(shoppingItems.id, oldOpen.id))).toHaveLength(1);
-    expect(await db.select().from(shoppingItems).where(eq(shoppingItems.id, recentChecked.id))).toHaveLength(1);
+    expect(await sql`select id from shopping_items where id = ${oldChecked.id}`).toHaveLength(0);
+    expect(await sql`select id from shopping_items where id = ${oldOpen.id}`).toHaveLength(1);
+    expect(await sql`select id from shopping_items where id = ${recentChecked.id}`).toHaveLength(1);
   });
 });

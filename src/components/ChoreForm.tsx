@@ -11,7 +11,7 @@ import Label from "@/components/ui/Label";
 import FieldError from "@/components/ui/FieldError";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
-import { cn, formatOccurrenceDate } from "@/lib/utils";
+import { cn, formatOccurrenceDate, toggleInSet } from "@/lib/utils";
 
 interface Member {
   userId: string;
@@ -146,13 +146,6 @@ export default function ChoreForm({
     if (!endDate) return [];
     return nextOccurrences(rrule, anchor, { from: anchor, count: 4 });
   }, [rrule, anchor, endDate]);
-
-  function toggle(set: Set<string>, value: string): Set<string> {
-    const next = new Set(set);
-    if (next.has(value)) next.delete(value);
-    else next.add(value);
-    return next;
-  }
 
   const needsDays = mode === "WEEKLY" || mode === "MONTHLY";
   const missingDays = needsDays && weekdays.size === 0;
@@ -309,7 +302,7 @@ export default function ChoreForm({
                   key={d.code}
                   type="button"
                   aria-pressed={weekdays.has(d.code)}
-                  onClick={() => setWeekdays((s) => toggle(s, d.code))}
+                  onClick={() => setWeekdays((s) => toggleInSet(s, d.code))}
                   className={cn(
                     "rounded-full border px-3 py-1 text-sm transition",
                     weekdays.has(d.code)
@@ -427,7 +420,7 @@ export default function ChoreForm({
                 <input
                   type="checkbox"
                   checked={on}
-                  onChange={() => setAssignees((s) => toggle(s, m.userId))}
+                  onChange={() => setAssignees((s) => toggleInSet(s, m.userId))}
                   className="h-5 w-5 rounded border-line text-brand-600 focus:ring-brand-500"
                 />
                 <span className="min-w-0">

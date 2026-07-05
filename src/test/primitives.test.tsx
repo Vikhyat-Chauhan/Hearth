@@ -27,12 +27,13 @@ describe("parseBody", () => {
     if (!result.success) expect(result.error).toContain("Title is required");
   });
 
-  it("maps each invalid field to its first message in fieldErrors", () => {
+  it("includes a zod issue per invalid field", () => {
     const result = parseBody(schema, { title: "", priceCents: -1 });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.fieldErrors.title).toContain("Title is required");
-      expect(result.fieldErrors.priceCents).toBeTruthy();
+      const paths = result.issues.map((i) => i.path.join("."));
+      expect(paths).toContain("title");
+      expect(paths).toContain("priceCents");
     }
   });
 });

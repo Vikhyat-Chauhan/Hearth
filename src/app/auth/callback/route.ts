@@ -10,7 +10,7 @@
 
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { db, profiles } from "@/db";
+import { sql } from "@/db";
 import { encryptToken } from "@/lib/crypto";
 import { ensureWatch } from "@/lib/calendar-twoway";
 import { THEME_COOKIE, THEME_COOKIE_MAX_AGE, DEFAULT_THEME, type Theme } from "@/lib/theme";
@@ -37,25 +37,21 @@ export async function GET(request: Request) {
   let theme: Theme = DEFAULT_THEME;
   try {
     const tokenEnc = refreshToken ? encryptToken(refreshToken) : null;
-    const [row] = await db
-      .insert(profiles)
-      .values({
-        id: user.id,
-        email: user.email ?? "",
-        name: (user.user_metadata?.full_name as string | undefined) ?? null,
-        googleRefreshTokenEnc: tokenEnc,
-      })
-      .onConflictDoUpdate({
-        target: profiles.id,
-        set: {
-          email: user.email ?? "",
-          name: (user.user_metadata?.full_name as string | undefined) ?? null,
-          // Only refresh the stored token when Google handed us a new one.
-          ...(tokenEnc ? { googleRefreshTokenEnc: tokenEnc } : {}),
-        },
-      })
-      .returning({ theme: profiles.theme });
-    if (row?.theme) theme = row.theme;
+    const name = (user.user_metadata?.full_name as string | undefined) ?? null;
+    const email = user.email ?? "";
+    // On conflict, update email/name always, but only overwrite the stored
+    // refresh token when we got a fresh one (coalesce keeps the existing value
+    // otherwise) — never touches notify_* / theme preferences.
+    const [row] = await sql<{ theme: string }[]>`
+      insert into profiles (id, email, name, google_refresh_token_enc)
+      values (${user.id}, ${email}, ${name}, ${tokenEnc})
+      on conflict (id) do update set
+        email = excluded.email,
+        name = excluded.name,
+        google_refresh_token_enc = coalesce(excluded.google_refresh_token_enc, profiles.google_refresh_token_enc)
+      returning theme
+    `;
+    if (row?.theme) theme = row.theme as Theme;
   } catch (err) {
     console.error("[auth/callback] profile upsert failed:", err);
     return NextResponse.redirect(`${origin}/?error=profile_failed`);

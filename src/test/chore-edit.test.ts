@@ -7,15 +7,13 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("chore edit reconcile + delete cascade", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("reassigns assignees and cascades on delete", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } = await import("@/db");
-    const { eq, and, inArray } = await import("drizzle-orm");
+    const { sql } = await import("@/db");
     const { unsyncChore } = await import("@/lib/chore-sync");
     const { generateInviteCode } = await import("@/lib/household");
 
@@ -23,49 +21,56 @@ describe.skipIf(!hasDb)("chore edit reconcile + delete cascade", () => {
     const m1 = randomUUID();
     const m2 = randomUUID();
     profileIds.push(admin, m1, m2);
-    await db.insert(profiles).values([
-      { id: admin, email: `a-${admin}@t.dev`, name: "A" },
-      { id: m1, email: `m1-${m1}@t.dev`, name: "M1" },
-      { id: m2, email: `m2-${m2}@t.dev`, name: "M2" },
-    ]);
+    await sql`
+      insert into profiles (id, email, name)
+      values
+        (${admin}, ${`a-${admin}@t.dev`}, ${"A"}),
+        (${m1}, ${`m1-${m1}@t.dev`}, ${"M1"}),
+        (${m2}, ${`m2-${m2}@t.dev`}, ${"M2"})
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Edit House", adminUserId: admin, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Edit House"}, ${admin}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: admin, role: "admin" },
-      { householdId: hh.id, userId: m1, role: "member" },
-      { householdId: hh.id, userId: m2, role: "member" },
-    ]);
+    await sql`
+      insert into memberships (household_id, user_id, role)
+      values
+        (${hh.id}, ${admin}, ${"admin"}),
+        (${hh.id}, ${m1}, ${"member"}),
+        (${hh.id}, ${m2}, ${"member"})
+    `;
 
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Vacuum", rrule: "FREQ=WEEKLY;BYDAY=MO", createdBy: admin })
-      .returning();
-    await db.insert(choreAssignments).values([
-      { choreId: chore.id, userId: admin },
-      { choreId: chore.id, userId: m1 },
-    ]);
-    await db.insert(choreLogs).values({ choreId: chore.id, userId: m1, occurrenceDate: "2026-06-08" });
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, created_by)
+      values (${hh.id}, ${"Vacuum"}, ${"FREQ=WEEKLY;BYDAY=MO"}, ${admin})
+      returning id
+    `;
+    await sql`
+      insert into chore_assignments (chore_id, user_id)
+      values (${chore.id}, ${admin}), (${chore.id}, ${m1})
+    `;
+    await sql`
+      insert into chore_logs (chore_id, user_id, occurrence_date)
+      values (${chore.id}, ${m1}, ${"2026-06-08"})
+    `;
 
     // Edit: reassign from [admin, m1] → [admin, m2].
-    await db
-      .delete(choreAssignments)
-      .where(and(eq(choreAssignments.choreId, chore.id), inArray(choreAssignments.userId, [m1])));
-    await db.insert(choreAssignments).values({ choreId: chore.id, userId: m2 });
+    await sql`delete from chore_assignments where chore_id = ${chore.id} and user_id in ${sql([m1])}`;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${m2})`;
     await unsyncChore(chore.id, [m1]); // no links (no tokens) — must not throw
 
-    const after = await db.select().from(choreAssignments).where(eq(choreAssignments.choreId, chore.id));
+    const after = await sql<{ userId: string }[]>`select user_id from chore_assignments where chore_id = ${chore.id}`;
     expect(after.map((a) => a.userId).sort()).toEqual([admin, m2].sort());
 
     // Delete: cascades assignments + logs.
     await unsyncChore(chore.id);
-    await db.delete(chores).where(eq(chores.id, chore.id));
+    await sql`delete from chores where id = ${chore.id}`;
 
-    expect(await db.select().from(chores).where(eq(chores.id, chore.id))).toHaveLength(0);
-    expect(await db.select().from(choreAssignments).where(eq(choreAssignments.choreId, chore.id))).toHaveLength(0);
-    expect(await db.select().from(choreLogs).where(eq(choreLogs.choreId, chore.id))).toHaveLength(0);
+    expect(await sql`select * from chores where id = ${chore.id}`).toHaveLength(0);
+    expect(await sql`select * from chore_assignments where chore_id = ${chore.id}`).toHaveLength(0);
+    expect(await sql`select * from chore_logs where chore_id = ${chore.id}`).toHaveLength(0);
   });
 });

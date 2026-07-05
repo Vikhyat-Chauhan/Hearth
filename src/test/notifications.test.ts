@@ -43,14 +43,13 @@ const householdIds: string[] = [];
 
 describe.skipIf(!hasDb)("notification recipients & digests", () => {
   afterAll(async () => {
-    const { db, households, profiles } = await import("@/db");
-    const { inArray } = await import("drizzle-orm");
-    if (householdIds.length) await db.delete(households).where(inArray(households.id, householdIds));
-    if (profileIds.length) await db.delete(profiles).where(inArray(profiles.id, profileIds));
+    const { sql } = await import("@/db");
+    if (householdIds.length) await sql`delete from households where id in ${sql(householdIds)}`;
+    if (profileIds.length) await sql`delete from profiles where id in ${sql(profileIds)}`;
   });
 
   it("announcement recipients exclude the author and opted-out members", async () => {
-    const { db, profiles, households, memberships } = await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { recipientsForAnnouncement } = await import("@/lib/notifications");
 
@@ -58,22 +57,38 @@ describe.skipIf(!hasDb)("notification recipients & digests", () => {
     const optedIn = randomUUID();
     const optedOut = randomUUID();
     profileIds.push(author, optedIn, optedOut);
-    await db.insert(profiles).values([
-      { id: author, email: `author-${author}@test.dev`, name: "Author" },
-      { id: optedIn, email: `in-${optedIn}@test.dev`, name: "In" },
-      { id: optedOut, email: `out-${optedOut}@test.dev`, name: "Out", notifyAnnouncements: false },
-    ]);
+    await sql`
+      insert into profiles ${sql(
+        [
+          { id: author, email: `author-${author}@test.dev`, name: "Author", notifyAnnouncements: true },
+          { id: optedIn, email: `in-${optedIn}@test.dev`, name: "In", notifyAnnouncements: true },
+          { id: optedOut, email: `out-${optedOut}@test.dev`, name: "Out", notifyAnnouncements: false },
+        ],
+        "id",
+        "email",
+        "name",
+        "notifyAnnouncements",
+      )}
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Notify House", adminUserId: author, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Notify House"}, ${author}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: author, role: "admin" },
-      { householdId: hh.id, userId: optedIn, role: "member" },
-      { householdId: hh.id, userId: optedOut, role: "member" },
-    ]);
+    await sql`
+      insert into memberships ${sql(
+        [
+          { householdId: hh.id, userId: author, role: "admin" },
+          { householdId: hh.id, userId: optedIn, role: "member" },
+          { householdId: hh.id, userId: optedOut, role: "member" },
+        ],
+        "householdId",
+        "userId",
+        "role",
+      )}
+    `;
 
     const recipients = await recipientsForAnnouncement(hh.id, author);
     const emails = recipients.map((r) => r.email);
@@ -83,8 +98,7 @@ describe.skipIf(!hasDb)("notification recipients & digests", () => {
   });
 
   it("due digest groups today's undone chores and skips done / opted-out", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } =
-      await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { dueChoreDigests } = await import("@/lib/notifications");
 
@@ -92,42 +106,67 @@ describe.skipIf(!hasDb)("notification recipients & digests", () => {
     const wantsEmail = randomUUID();
     const optedOut = randomUUID();
     profileIds.push(wantsEmail, optedOut);
-    await db.insert(profiles).values([
-      { id: wantsEmail, email: `due-${wantsEmail}@test.dev`, name: "Due Dan" },
-      { id: optedOut, email: `noemail-${optedOut}@test.dev`, name: "Quiet", notifyChores: false },
-    ]);
+    await sql`
+      insert into profiles ${sql(
+        [
+          { id: wantsEmail, email: `due-${wantsEmail}@test.dev`, name: "Due Dan", notifyChores: true },
+          { id: optedOut, email: `noemail-${optedOut}@test.dev`, name: "Quiet", notifyChores: false },
+        ],
+        "id",
+        "email",
+        "name",
+        "notifyChores",
+      )}
+    `;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Chore House", adminUserId: wantsEmail, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Chore House"}, ${wantsEmail}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([
-      { householdId: hh.id, userId: wantsEmail, role: "admin" },
-      { householdId: hh.id, userId: optedOut, role: "member" },
-    ]);
+    await sql`
+      insert into memberships ${sql(
+        [
+          { householdId: hh.id, userId: wantsEmail, role: "admin" },
+          { householdId: hh.id, userId: optedOut, role: "member" },
+        ],
+        "householdId",
+        "userId",
+        "role",
+      )}
+    `;
 
     // Three daily chores anchored today → all due today.
-    const [dueChore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Take out trash", rrule: "FREQ=DAILY", scheduleFrom: today, createdBy: wantsEmail })
-      .returning();
-    const [doneChore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Already done", rrule: "FREQ=DAILY", scheduleFrom: today, createdBy: wantsEmail })
-      .returning();
-    const [optedOutChore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Quiet chore", rrule: "FREQ=DAILY", scheduleFrom: today, createdBy: wantsEmail })
-      .returning();
+    const [dueChore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Take out trash"}, ${"FREQ=DAILY"}, ${today}, ${wantsEmail})
+      returning id
+    `;
+    const [doneChore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Already done"}, ${"FREQ=DAILY"}, ${today}, ${wantsEmail})
+      returning id
+    `;
+    const [optedOutChore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Quiet chore"}, ${"FREQ=DAILY"}, ${today}, ${wantsEmail})
+      returning id
+    `;
 
-    await db.insert(choreAssignments).values([
-      { choreId: dueChore.id, userId: wantsEmail },
-      { choreId: doneChore.id, userId: wantsEmail },
-      { choreId: optedOutChore.id, userId: optedOut },
-    ]);
+    await sql`
+      insert into chore_assignments ${sql(
+        [
+          { choreId: dueChore.id, userId: wantsEmail },
+          { choreId: doneChore.id, userId: wantsEmail },
+          { choreId: optedOutChore.id, userId: optedOut },
+        ],
+        "choreId",
+        "userId",
+      )}
+    `;
     // doneChore already logged for today → excluded.
-    await db.insert(choreLogs).values({ choreId: doneChore.id, userId: wantsEmail, occurrenceDate: today });
+    await sql`insert into chore_logs (chore_id, user_id, occurrence_date) values (${doneChore.id}, ${wantsEmail}, ${today})`;
 
     const digests = await dueChoreDigests();
     const mine = digests.find((d) => d.email === `due-${wantsEmail}@test.dev`);
@@ -140,31 +179,32 @@ describe.skipIf(!hasDb)("notification recipients & digests", () => {
   });
 
   it("surfaces overdue occurrences and clears them once marked done", async () => {
-    const { db, profiles, households, memberships, chores, choreAssignments, choreLogs } =
-      await import("@/db");
+    const { sql } = await import("@/db");
     const { generateInviteCode } = await import("@/lib/household");
     const { dueChoreDigests } = await import("@/lib/notifications");
 
     const user = randomUUID();
     profileIds.push(user);
-    await db.insert(profiles).values([{ id: user, email: `od-${user}@test.dev`, name: "Owen Overdue" }]);
+    await sql`insert into profiles (id, email, name) values (${user}, ${`od-${user}@test.dev`}, ${"Owen Overdue"})`;
 
-    const [hh] = await db
-      .insert(households)
-      .values({ name: "Overdue House", adminUserId: user, inviteCode: generateInviteCode() })
-      .returning();
+    const [hh] = await sql<{ id: string }[]>`
+      insert into households (name, admin_user_id, invite_code)
+      values (${"Overdue House"}, ${user}, ${generateInviteCode()})
+      returning id
+    `;
     householdIds.push(hh.id);
-    await db.insert(memberships).values([{ householdId: hh.id, userId: user, role: "admin" }]);
+    await sql`insert into memberships (household_id, user_id, role) values (${hh.id}, ${user}, ${"admin"})`;
 
     // Weekly chore anchored 6 days ago: its only occurrence in the window is 6 days
     // back (the next falls a day in the future), so it's overdue and nothing is due
     // today for this user.
     const sixAgo = toISODate(new Date(Date.now() - 6 * 86400000));
-    const [chore] = await db
-      .insert(chores)
-      .values({ householdId: hh.id, title: "Water plants", rrule: "FREQ=WEEKLY", scheduleFrom: sixAgo, createdBy: user })
-      .returning();
-    await db.insert(choreAssignments).values([{ choreId: chore.id, userId: user }]);
+    const [chore] = await sql<{ id: string }[]>`
+      insert into chores (household_id, title, rrule, schedule_from, created_by)
+      values (${hh.id}, ${"Water plants"}, ${"FREQ=WEEKLY"}, ${sixAgo}, ${user})
+      returning id
+    `;
+    await sql`insert into chore_assignments (chore_id, user_id) values (${chore.id}, ${user})`;
 
     // Only-overdue members still get a digest, with the chore in `overdue`.
     let digests = await dueChoreDigests();
@@ -177,7 +217,7 @@ describe.skipIf(!hasDb)("notification recipients & digests", () => {
     expect(od!.count).toBe(1);
 
     // Marking that missed occurrence done clears it from overdue.
-    await db.insert(choreLogs).values({ choreId: chore.id, userId: user, occurrenceDate: sixAgo });
+    await sql`insert into chore_logs (chore_id, user_id, occurrence_date) values (${chore.id}, ${user}, ${sixAgo})`;
     digests = await dueChoreDigests();
     mine = digests.find((d) => d.email === `od-${user}@test.dev`);
     expect(mine?.overdue.find((o) => o.title === "Water plants")).toBeUndefined();

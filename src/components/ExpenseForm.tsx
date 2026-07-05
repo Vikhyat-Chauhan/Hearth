@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { parseDollarsToCents, splitEqually } from "@/lib/utils";
+import { parseDollarsToCents, splitEqually, toggleInSet } from "@/lib/utils";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
@@ -32,12 +32,7 @@ export default function ExpenseForm({
   const [error, setError] = useState<string | null>(null);
 
   function toggleSharer(userId: string) {
-    setSharers((prev) => {
-      const next = new Set(prev);
-      if (next.has(userId)) next.delete(userId);
-      else next.add(userId);
-      return next;
-    });
+    setSharers((prev) => toggleInSet(prev, userId));
   }
 
   function label(m: Member) {

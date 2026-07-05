@@ -3,18 +3,12 @@
 // The natural unit here is an occurrence, not a chore, so this does not reuse the
 // chore-grouped <ChoreList>.
 import type { ChoreHistoryEntry } from "@/lib/chores";
-import { formatClockTime } from "@/lib/utils";
+import { formatClockTime, formatShortDate } from "@/lib/utils";
 import MarkDoneButton from "@/components/MarkDoneButton";
 import MarkUndoneButton from "@/components/MarkUndoneButton";
 
 function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  return formatShortDate(iso, { weekday: true });
 }
 
 export default function ChoreHistoryList({ entries }: { entries: ChoreHistoryEntry[] }) {

@@ -4,7 +4,7 @@
 // the house) — they delete it or transfer it first.
 import { getUser } from "@/lib/supabase/server";
 import { householdLeaveSchema, parseBody } from "@/lib/validation";
-import { isAdmin, isMember, purgeMemberFromHousehold, ACTIVE_HOUSEHOLD_COOKIE } from "@/lib/household";
+import { isAdmin, isMember, purgeMemberFromHousehold, clearActiveHouseholdCookie } from "@/lib/household";
 import { ok, badRequest, unauthorized, forbidden, withErrorHandling } from "@/lib/api";
 
 export const POST = withErrorHandling(async (req: Request) => {
@@ -25,11 +25,6 @@ export const POST = withErrorHandling(async (req: Request) => {
   await purgeMemberFromHousehold(user.id, householdId);
 
   const res = ok({ householdId, left: true });
-  res.cookies.set(ACTIVE_HOUSEHOLD_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  clearActiveHouseholdCookie(res);
   return res;
 });

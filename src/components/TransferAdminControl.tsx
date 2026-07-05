@@ -6,6 +6,7 @@ import Button from "@/components/ui/Button";
 import Select from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useAsyncAction } from "@/hooks/useAsyncAction";
 
 export default function TransferAdminControl({
   householdId,
@@ -18,7 +19,7 @@ export default function TransferAdminControl({
   const router = useRouter();
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useAsyncAction("Couldn't transfer the household");
   const [selected, setSelected] = useState(members[0]?.userId ?? "");
 
   async function transfer() {
@@ -32,24 +33,17 @@ export default function TransferAdminControl({
       destructive: true,
     });
     if (!confirmed) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/households/transfer", {
+    const ok = await run(() =>
+      fetch("/api/households/transfer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ householdId, newAdminUserId: selected }),
-      });
-      if (!res.ok) {
-        toast("Couldn't transfer the household", "error");
-        return;
-      }
+      }),
+    );
+    if (ok) {
       toast(`${target?.label ?? "Member"} is now the admin`);
       router.push("/");
       router.refresh();
-    } catch {
-      toast("Couldn't transfer the household", "error");
-    } finally {
-      setBusy(false);
     }
   }
 
