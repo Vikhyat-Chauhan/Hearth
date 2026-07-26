@@ -21,7 +21,7 @@ bills tracking, and Splitwise-style expense splitting.
 
 ## Features
 
-- **Google sign-in** — one consent grants both login and Google Calendar access.
+- **Google sign-in** — one consent grants both login and Google Calendar access, currently in demo(manual addition required)
 - **Households** — create one (you become admin), invite roommates by code, join, leave,
   transfer admin, or delete. A user can belong to several households and switch between them.
 - **Chores** — the admin assigns single or shared recurring chores (RFC 5545 RRULE).
